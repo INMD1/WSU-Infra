@@ -35,7 +35,7 @@
     return data;
   };
 
-  App.copy = async function (text) {
+  App.copy = async function (text, msg = '복사했습니다.') {
     try {
       await navigator.clipboard.writeText(text);
     } catch (_) {
@@ -46,7 +46,7 @@
       document.execCommand('copy');
       ta.remove();
     }
-    App.toast('링크를 복사했습니다.');
+    App.toast(msg);
   };
 
   App.remaining = function (expiresAt) {
@@ -88,7 +88,7 @@
 
   document.addEventListener('click', (e) => {
     const c = e.target.closest('[data-copy]');
-    if (c) { e.preventDefault(); App.copy(c.dataset.copy); }
+    if (c) { e.preventDefault(); App.copy(c.dataset.copy, c.dataset.copyMsg || '복사했습니다.'); }
     const conf = e.target.closest('[data-confirm]');
     if (conf && !confirm(conf.dataset.confirm)) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);

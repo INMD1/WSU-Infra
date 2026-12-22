@@ -78,6 +78,18 @@ final class Db
             // Cloud-Init 으로 할당한 고정 IP
             $pdo->exec('ALTER TABLE vms ADD COLUMN ip TEXT');
         }
+        if (!in_array('disk_gb', $cols, true)) {
+            // 사용자가 요청한 디스크 크기 (GB, null 이면 템플릿 기본 크기)
+            $pdo->exec('ALTER TABLE vms ADD COLUMN disk_gb INTEGER');
+        }
+        if (!in_array('ci_user', $cols, true)) {
+            // Cloud-Init 초기 계정명
+            $pdo->exec('ALTER TABLE vms ADD COLUMN ci_user TEXT');
+        }
+        if (!in_array('ci_password', $cols, true)) {
+            // Cloud-Init 자동 생성 초기 비밀번호
+            $pdo->exec('ALTER TABLE vms ADD COLUMN ci_password TEXT');
+        }
         $pdo->exec("CREATE UNIQUE INDEX IF NOT EXISTS vms_ip_active ON vms(ip) WHERE state NOT IN ('deleted', 'error') AND ip IS NOT NULL AND ip <> ''");
     }
 

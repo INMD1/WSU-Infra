@@ -33,7 +33,7 @@ do {
     } catch (Throwable $e) {
         fwrite(STDERR, date('[Y-m-d H:i:s] ') . 'tick 실패: ' . $e->getMessage() . PHP_EOL);
     }
-    $pending = (int)Db::scalar("SELECT COUNT(*) FROM vms WHERE state IN ('creating','starting','deleting','destroying')");
+    $pending = (int)Db::scalar("SELECT COUNT(*) FROM vms WHERE state IN ('creating','resizing','starting','deleting','destroying')");
     if ($once || time() + 5 > $until) {
         break;
     }

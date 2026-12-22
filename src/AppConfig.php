@@ -28,6 +28,8 @@ final class AppConfig
         'vm.ip_end'            => ['string', '10.10.10.254'],
         'vm.ip_prefix'         => ['int', 24],
         'vm.ip_gateway'        => ['string', '10.10.10.1'],
+        'vm.ci_user'           => ['string', ''],
+        'vm.disk_max_gb'       => ['int', 500],
         'admin.password_hash'  => ['string', ''],
         'vnc_ws_path'          => ['string', '/pve-ws'],
         'novnc_module'         => ['string', NOVNC_DEFAULT],

@@ -7,6 +7,7 @@ $lease = max(1, Settings::int('lease_hours'));
 $leaseText = $lease % 24 === 0 ? ($lease / 24 === 1 ? '하루' : ($lease / 24) . '일') : "{$lease}시간";
 $ready = proxmox_configured();
 $enabled = $ready && (bool)Settings::int('creation_enabled');
+$diskMaxGb = (int)config('vm.disk_max_gb');
 $prefill = VmService::normalizeName((string)($_GET['name'] ?? ''));
 
 page_head('서버 만들기 — WSU Server', ['cta' => null, 'nav' => [
@@ -30,6 +31,13 @@ page_head('서버 만들기 — WSU Server', ['cta' => null, 'nav' => [
                placeholder="서버 이름 (예: quiet-otter-2048)" value="<?= h($prefill) ?>" aria-label="서버 이름" required>
         <button type="button" class="btn btn-on-soft btn-xs affix-btn" id="random" title="무작위 이름 만들기">무작위</button>
       </div>
+      <?php if ($diskMaxGb > 0): ?>
+        <div class="input-affix" id="disk-field">
+          <input class="input" id="disk_gb" name="disk_gb" type="number" inputmode="numeric" min="1" max="<?= $diskMaxGb ?>" step="1"
+                 placeholder="디스크 용량 (비우면 기본 크기 · 최대 <?= $diskMaxGb ?>GB)" aria-label="디스크 용량 (GB)">
+          <span class="caption muted affix-btn" style="padding:0 12px;pointer-events:none">GB</span>
+        </div>
+      <?php endif; ?>
       <p class="hint" id="hint-create">영문 소문자·숫자·하이픈, 3~32자. 이름이나 링크를 아는 사람은 누구나 접속할 수 있습니다.</p>
       <p class="hint" id="hint-open" hidden>서버를 만들 때 정한 이름을 입력하세요.</p>
       <div class="form-error" id="form-error" hidden></div>
@@ -45,10 +53,13 @@ page_head('서버 만들기 — WSU Server', ['cta' => null, 'nav' => [
 document.addEventListener('DOMContentLoaded', () => {
   const form = document.getElementById('main-form');
   const input = document.getElementById('name');
+  const diskField = document.getElementById('disk-field');
+  const diskInput = document.getElementById('disk_gb');
   const submit = document.getElementById('submit');
   const err = document.getElementById('form-error');
   const tabs = document.querySelectorAll('[data-mode]');
   const creationEnabled = <?= $enabled ? 'true' : 'false' ?>;
+  const diskMaxGb = <?= $diskMaxGb ?>;
   const vmBase = <?= json_encode(url('vm.php'), JSON_UNESCAPED_SLASHES) ?>;
   let mode = location.hash === '#open' ? 'open' : 'create';
 
@@ -58,6 +69,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('hint-create').hidden = m !== 'create';
     document.getElementById('hint-open').hidden = m !== 'open';
     document.getElementById('random').hidden = m !== 'create';
+    if (diskField) diskField.hidden = m !== 'create';
     const note = document.getElementById('disabled-note');
     if (note) note.hidden = m !== 'create';
     submit.textContent = m === 'create' ? '서버 만들기' : '서버 열기';
@@ -87,10 +99,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const go = () => { location.href = vmBase + '?name=' + encodeURIComponent(name); };
     if (mode === 'open') return go();
 
+    const params = { name };
+    if (diskInput && diskInput.value.trim() !== '') {
+      const gb = Number(diskInput.value.trim());
+      if (!Number.isInteger(gb) || gb < 1 || gb > diskMaxGb) {
+        err.textContent = `디스크 용량은 1~${diskMaxGb}GB 사이의 정수로 입력하세요.`;
+        err.hidden = false;
+        return;
+      }
+      params.disk_gb = String(gb);
+    }
+
     submit.disabled = true;
     submit.innerHTML = '<span class="spin"></span> 만드는 중';
     try {
-      await App.api('create', { name }, 'POST');
+      await App.api('create', params, 'POST');
       go();
     } catch (ex) {
       err.textContent = ex.message;

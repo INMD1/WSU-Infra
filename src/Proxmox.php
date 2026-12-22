@@ -204,6 +204,15 @@ final class Proxmox
         $this->put(self::vmPath($node, $vmid) . '/config', $params);
     }
 
+    /** VM 디스크 크기 확장 (예: disk='scsi0', size='100G'). PVE 버전에 따라 UPID 또는 빈 문자열 반환 */
+    public function resizeDisk(string $node, int $vmid, string $disk, string $size): string
+    {
+        return (string)$this->put(self::vmPath($node, $vmid) . '/resize', [
+            'disk' => $disk,
+            'size' => $size,
+        ]);
+    }
+
     /** start | stop | shutdown | reboot | reset */
     public function vmAction(string $node, int $vmid, string $action, array $params = []): string
     {

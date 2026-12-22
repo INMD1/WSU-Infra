@@ -20,7 +20,7 @@ final class UserError extends RuntimeException
 final class VmService
 {
     public const NAME_PATTERN = '/^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$/';
-    private const TRANSIENT = ['creating', 'starting', 'deleting', 'destroying'];
+    private const TRANSIENT = ['creating', 'resizing', 'starting', 'deleting', 'destroying'];
 
     public function __construct(private Proxmox $pve)
     {
@@ -50,11 +50,20 @@ final class VmService
 
     // ─── 생성 ──────────────────────────────────────────────────
 
-    public function create(string $rawName, string $ip): array
+    public function create(string $rawName, string $ip, ?int $diskGb = null): array
     {
         $name = self::normalizeName($rawName);
         if (!preg_match(self::NAME_PATTERN, $name)) {
             throw new UserError('서버 이름은 영문 소문자·숫자·하이픈(-)으로 3~32자여야 하며, 하이픈으로 시작하거나 끝날 수 없습니다.');
+        }
+        if ($diskGb !== null) {
+            $maxGb = (int)config('vm.disk_max_gb');
+            if ($maxGb <= 0) {
+                throw new UserError('현재 디스크 용량 지정 기능이 비활성화되어 있습니다.');
+            }
+            if ($diskGb < 1 || $diskGb > $maxGb) {
+                throw new UserError("디스크 용량은 1~{$maxGb}GB 사이로 입력해 주세요.");
+            }
         }
         if (!Settings::int('creation_enabled')) {
             throw new UserError('현재 새 서버 생성이 일시 중단되어 있습니다.');
@@ -90,25 +99,39 @@ final class VmService
             if (!$template || empty($template['template'])) {
                 throw new UserError('관리자가 지정한 템플릿을 찾을 수 없습니다. 관리자에게 문의해 주세요.');
             }
+            if ($diskGb !== null && !empty($template['maxdisk'])) {
+                $tplGb = (int)ceil((int)$template['maxdisk'] / (1024 * 1024 * 1024));
+                if ($diskGb < $tplGb) {
+                    throw new UserError("디스크 용량은 템플릿 기본 크기({$tplGb}GB) 이상이어야 합니다.");
+                }
+                if ($diskGb === $tplGb) {
+                    $diskGb = null;   // 템플릿과 같으면 리사이즈 불필요
+                }
+            }
             // 클러스터 노드 중 어디에 만들지 결정 (node = VM이 놓일 노드, source_* = 복제할 템플릿)
             $place = (new Placement($this->pve))->choose($templateId, $cluster);
             $node = $place['node'];
             $vmid = $this->allocateVmid($cluster);
             $vmIp = $this->allocateIp();
+            $ciUser = trim((string)config('vm.ci_user'));
+            $ciPassword = self::generatePassword();
 
             $now = time();
             $lease = max(1, Settings::int('lease_hours')) * 3600;
             $pveName = config('vm.name_prefix') . $name;
             Db::exec(
-                "INSERT INTO vms(name, pve_name, vmid, node, ip, template_id, state, creator_ip, created_at, expires_at, updated_at)
-                 VALUES(?, ?, ?, ?, ?, ?, 'creating', ?, ?, ?, ?)",
-                [$name, $pveName, $vmid, $node, $vmIp, $place['source_id'], $ip, $now, $now + $lease, $now]
+                "INSERT INTO vms(name, pve_name, vmid, node, ip, disk_gb, ci_user, ci_password, template_id, state, creator_ip, created_at, expires_at, updated_at)
+                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 'creating', ?, ?, ?, ?)",
+                [$name, $pveName, $vmid, $node, $vmIp, $diskGb, $ciUser !== '' ? $ciUser : null, $ciPassword, $place['source_id'], $ip, $now, $now + $lease, $now]
             );
             $id = (int)Db::pdo()->lastInsertId();
 
             $desc = "Temporary VM \"{$name}\" (web rental)\nCreated: " . date('Y-m-d H:i', $now);
             if ($vmIp !== null) {
                 $desc .= "\nIP: {$vmIp}/" . (int)config('vm.ip_prefix');
+            }
+            if ($diskGb !== null) {
+                $desc .= "\nDisk: {$diskGb}GB";
             }
             $opts = [
                 'name'        => $pveName,
@@ -206,16 +229,127 @@ final class VmService
         throw new UserError('할당 가능한 IP 주소가 없습니다. 관리자에게 문의해 주세요.');
     }
 
-    /** 복제 완료 직후(부팅 전) Cloud-Init ipconfig0 적용 */
-    private function applyCloudInitIp(string $node, int $vmid, string $ip): void
+    /** noVNC 키보드 매핑에서도 안전하게 입력할 수 있는 영문 대소문자·숫자 8자리 비밀번호 */
+    private static function generatePassword(int $len = 8): string
     {
-        $prefix = max(1, min(30, (int)config('vm.ip_prefix')));
-        $ipconfig = "ip={$ip}/{$prefix}";
-        $gw = trim((string)config('vm.ip_gateway'));
-        if ($gw !== '') {
-            $ipconfig .= ",gw={$gw}";
+        $lower = 'abcdefghijkmnopqrstuvwxyz';
+        $upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+        $digit = '23456789';
+        $all = $lower . $upper . $digit;
+        $chars = [
+            $lower[random_int(0, strlen($lower) - 1)],
+            $upper[random_int(0, strlen($upper) - 1)],
+            $digit[random_int(0, strlen($digit) - 1)],
+        ];
+        for ($i = count($chars); $i < $len; $i++) {
+            $chars[] = $all[random_int(0, strlen($all) - 1)];
         }
-        $this->pve->setVmConfig($node, $vmid, ['ipconfig0' => $ipconfig]);
+        // Fisher-Yates 셔플 (CSPRNG)
+        for ($i = count($chars) - 1; $i > 0; $i--) {
+            $j = random_int(0, $i);
+            [$chars[$i], $chars[$j]] = [$chars[$j], $chars[$i]];
+        }
+        return implode('', $chars);
+    }
+
+    /** 복제 완료 직후(부팅 전) Cloud-Init ipconfig0 · ciuser · cipassword 적용 */
+    private function applyCloudInit(array $vm, string $node, int $vmid): ?array
+    {
+        $params = [];
+        if (!empty($vm['ip'])) {
+            $prefix = max(1, min(30, (int)config('vm.ip_prefix')));
+            $ipconfig = 'ip=' . $vm['ip'] . '/' . $prefix;
+            $gw = trim((string)config('vm.ip_gateway'));
+            if ($gw !== '') {
+                $ipconfig .= ",gw={$gw}";
+            }
+            $params['ipconfig0'] = $ipconfig;
+        }
+        if (!empty($vm['ci_user'])) {
+            $params['ciuser'] = (string)$vm['ci_user'];
+        }
+        if (!empty($vm['ci_password'])) {
+            $params['cipassword'] = (string)$vm['ci_password'];
+        }
+        if ($params) {
+            $this->pve->setVmConfig($node, $vmid, $params);
+        }
+        // 관리자 설정에 ci_user 가 비어 있으면 템플릿에 지정된 ciuser 를 읽어 DB 에 기록 (웹 화면 표시용)
+        if (empty($vm['ci_user'])) {
+            $conf = $this->pve->vmConfig($node, $vmid);
+            if (!empty($conf['ciuser'])) {
+                $this->update($vm, ['ci_user' => (string)$conf['ciuser']]);
+            }
+            return $conf;
+        }
+        return null;
+    }
+
+    /** 복제 완료 직후(부팅 전) 주 디스크 크기 확장. 비동기 UPID 반환 또는 빈 문자열 */
+    private function applyDiskResize(string $node, int $vmid, int $diskGb, ?array $conf = null): string
+    {
+        $conf ??= $this->pve->vmConfig($node, $vmid);
+        $disk = self::primaryDisk($conf);
+        if ($disk === null) {
+            return '';
+        }
+        $targetBytes = $diskGb * 1024 * 1024 * 1024;
+        if ($disk['bytes'] > 0 && $targetBytes <= $disk['bytes']) {
+            return '';
+        }
+        return $this->pve->resizeDisk($node, $vmid, $disk['key'], $diskGb . 'G');
+    }
+
+    /** @return array{key: string, bytes: int}|null  VM 설정에서 주 부팅 디스크(CDROM/Cloud-Init 제외) 찾기 */
+    private static function primaryDisk(array $conf): ?array
+    {
+        $disks = [];
+        foreach ($conf as $key => $val) {
+            $k = (string)$key;
+            if (!preg_match('/^(scsi|virtio|sata|ide)(\d+)$/', $k)) {
+                continue;
+            }
+            $v = (string)$val;
+            if ($v === '' || $v === 'none' || str_contains($v, 'media=cdrom') || str_contains($v, 'cloudinit')) {
+                continue;
+            }
+            $disks[$k] = self::parseDiskBytes($v);
+        }
+        if (!$disks) {
+            return null;
+        }
+        // boot: order=scsi0;ide2;net0 이 있으면 첫 부팅 디스크 우선
+        if (!empty($conf['boot']) && preg_match('/order=([^,]+)/', (string)$conf['boot'], $m)) {
+            foreach (explode(';', $m[1]) as $dev) {
+                $dev = trim($dev);
+                if (isset($disks[$dev])) {
+                    return ['key' => $dev, 'bytes' => $disks[$dev]];
+                }
+            }
+        }
+        $order = ['scsi' => 0, 'virtio' => 1, 'sata' => 2, 'ide' => 3];
+        uksort($disks, static function (string $a, string $b) use ($order): int {
+            preg_match('/^([a-z]+)(\d+)$/', $a, $ma);
+            preg_match('/^([a-z]+)(\d+)$/', $b, $mb);
+            return ($order[$ma[1]] <=> $order[$mb[1]]) ?: ((int)$ma[2] <=> (int)$mb[2]);
+        });
+        $first = array_key_first($disks);
+        return ['key' => $first, 'bytes' => $disks[$first]];
+    }
+
+    private static function parseDiskBytes(string $val): int
+    {
+        if (!preg_match('/(?:^|,)size=(\d+(?:\.\d+)?)([KMGT]?)/i', $val, $m)) {
+            return 0;
+        }
+        $mult = match (strtoupper($m[2])) {
+            'T' => 1024 * 1024 * 1024 * 1024,
+            'G' => 1024 * 1024 * 1024,
+            'M' => 1024 * 1024,
+            'K' => 1024,
+            default => 1,
+        };
+        return (int)round((float)$m[1] * $mult);
     }
 
     // ─── 상태 전이 ─────────────────────────────────────────────
@@ -250,8 +384,29 @@ final class VmService
                         $this->update($vm, ['state' => 'error', 'task_upid' => null, 'last_error' => "복제 실패: {$r}"]);
                         return false;
                     }
-                    if (!empty($vm['ip'])) {
-                        $this->applyCloudInitIp($node, $vmid, (string)$vm['ip']);
+                    $conf = null;
+                    if (!empty($vm['ip']) || !empty($vm['ci_password']) || !empty($vm['ci_user'])) {
+                        $conf = $this->applyCloudInit($vm, $node, $vmid);
+                    }
+                    if (!empty($vm['disk_gb'])) {
+                        $resizeUpid = $this->applyDiskResize($node, $vmid, (int)$vm['disk_gb'], $conf);
+                        if ($resizeUpid !== '' && str_starts_with($resizeUpid, 'UPID:')) {
+                            $this->update($vm, ['state' => 'resizing', 'task_upid' => $resizeUpid, 'last_error' => null]);
+                            return true;
+                        }
+                    }
+                    $upid = $this->pve->vmAction($node, $vmid, 'start');
+                    $this->update($vm, ['state' => 'starting', 'task_upid' => $upid, 'last_error' => null]);
+                    return true;
+
+                case 'resizing':
+                    $r = $this->taskResult($vm);
+                    if ($r === null) {
+                        return false;
+                    }
+                    if ($r !== true) {
+                        $this->update($vm, ['state' => 'error', 'task_upid' => null, 'last_error' => "디스크 확장 실패: {$r}"]);
+                        return false;
                     }
                     $upid = $this->pve->vmAction($node, $vmid, 'start');
                     $this->update($vm, ['state' => 'starting', 'task_upid' => $upid, 'last_error' => null]);
@@ -442,7 +597,7 @@ final class VmService
             try {
                 // 관리자가 다른 노드로 마이그레이션한 VM 따라가기.
                 // 복제 중('creating')에는 설정 파일이 템플릿 노드에 잠시 있다가 옮겨지므로 건너뜀
-                if ($cluster !== null && $vm['state'] !== 'creating' && ($moved = $this->followMigration($vm, $cluster))) {
+                if ($cluster !== null && !in_array($vm['state'], ['creating', 'resizing'], true) && ($moved = $this->followMigration($vm, $cluster))) {
                     $log[] = "move    #{$vm['vmid']} {$vm['name']}: {$vm['node']} -> {$moved['node']}";
                     $vm = $moved;
                 }

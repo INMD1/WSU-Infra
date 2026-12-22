@@ -7,6 +7,7 @@ declare(strict_types=1);
  *   POST create  name=...                → 새 VM 생성
  *   GET  status  name=...                → 상태 + 상세 정보 (상태 전이도 함께 진행)
  *   POST power   name=... op=start|...   → 전원 제어
+ *   POST delete  name=...                → 임시 VM 삭제
  *   POST vnc     name=...                → noVNC 접속용 일회성 티켓
  */
 require __DIR__ . '/../src/bootstrap.php';
@@ -38,7 +39,15 @@ try {
             if ($method !== 'POST') {
                 json_out(['error' => 'POST 만 허용됩니다.'], 405);
             }
-            $vm = vms()->create((string)($_POST['name'] ?? ''), client_ip());
+            $rawDisk = trim((string)($_POST['disk_gb'] ?? ''));
+            $diskGb = null;
+            if ($rawDisk !== '') {
+                if (!ctype_digit($rawDisk)) {
+                    throw new UserError('디스크 용량은 정수(GB)로 입력해 주세요.');
+                }
+                $diskGb = (int)$rawDisk;
+            }
+            $vm = vms()->create((string)($_POST['name'] ?? ''), client_ip(), $diskGb);
             json_out(['vm' => vm_public(vms()->advance($vm))]);
 
         case 'status':
@@ -61,6 +70,17 @@ try {
             $vm = load_vm();
             vms()->power($vm, (string)($_POST['op'] ?? ''));
             json_out(['ok' => true]);
+
+        case 'delete':
+            if ($method !== 'POST') {
+                json_out(['error' => 'POST 만 허용됩니다.'], 405);
+            }
+            $vm = load_vm();
+            if ($vm['expires_at'] === null) {
+                throw new UserError('영구 서버는 관리자만 삭제할 수 있습니다.');
+            }
+            $vm = vms()->requestDelete($vm);
+            json_out(['vm' => vm_public($vm)]);
 
         case 'vnc':
             if ($method !== 'POST') {

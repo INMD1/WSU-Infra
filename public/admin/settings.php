@@ -176,6 +176,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $ipEnd = trim((string)($_POST['ip_end'] ?? ''));
                 $ipPrefix = int_in('ip_prefix', 1, 30, 24);
                 $ipGateway = trim((string)($_POST['ip_gateway'] ?? ''));
+                $ciUser = trim((string)($_POST['ci_user'] ?? ''));
+                $diskMaxGb = int_in('disk_max_gb', 0, 100000, 500);
                 foreach (['스토리지' => $storage, '리소스 풀' => $pool] as $label => $v) {
                     if ($v !== '' && !preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/', $v)) {
                         throw new UserError("{$label} 이름 형식이 올바르지 않습니다.");
@@ -215,6 +217,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                         throw new UserError('게이트웨이 IP 주소 형식이 올바르지 않습니다. 예: 10.10.10.1');
                     }
                 }
+                if ($ciUser !== '' && !preg_match('/^[a-z_][a-z0-9_-]{0,31}$/', $ciUser)) {
+                    throw new UserError('Cloud-Init 계정명은 영문 소문자·숫자·밑줄·하이픈으로 32자 이하, 소문자/밑줄로 시작해야 합니다.');
+                }
                 if ($prefix !== (string)config('vm.name_prefix')) {
                     VmService::pinPveNames();   // 이미 만든 VM은 예전 이름으로 계속 찾도록
                 }
@@ -228,6 +233,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 AppConfig::set('vm.ip_end', $ipEnd);
                 AppConfig::set('vm.ip_prefix', $ipPrefix);
                 AppConfig::set('vm.ip_gateway', $ipGateway);
+                AppConfig::set('vm.ci_user', $ciUser);
+                AppConfig::set('vm.disk_max_gb', $diskMaxGb);
                 flash('VM 복제 옵션을 저장했습니다.');
                 break;
 
@@ -557,6 +564,19 @@ pveum user token add vmrental@pve web --privsep 0</pre>
           </label>
         </div>
         <p class="hint">시작 IP를 지정하면 복제 직후 Cloud-Init <code>ipconfig0</code> 로 미사용 IP를 자동 할당합니다. 템플릿 VM에 Cloud-Init 드라이브가 연결되어 있어야 게스트에 적용됩니다.</p>
+        <hr class="rule">
+        <div class="grid grid-2">
+          <label class="field">
+            <span class="field-label">Cloud-Init 기본 계정</span>
+            <input class="input mono" name="ci_user" value="<?= h(config('vm.ci_user')) ?>" placeholder="비우면 템플릿 기본 계정 (예: ubuntu)" spellcheck="false">
+            <span class="hint" style="display:block;margin-top:6px">초기 비밀번호는 생성 시 자동 생성되어 <code>cipassword</code> 로 적용되고 VM 페이지에 표시됩니다.</span>
+          </label>
+          <label class="field">
+            <span class="field-label">최대 요청 가능 디스크 용량 (GB)</span>
+            <input class="input" type="number" name="disk_max_gb" min="0" max="100000" value="<?= (int)config('vm.disk_max_gb') ?>">
+            <span class="hint" style="display:block;margin-top:6px">사용자가 원하는 디스크 크기(GB)를 입력하면 복제 직후 자동 확장합니다. 0 이면 숨깁니다.</span>
+          </label>
+        </div>
         <div class="row" style="justify-content:flex-end">
           <button class="btn btn-primary btn-sm" type="submit">저장</button>
         </div>

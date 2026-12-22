@@ -41,20 +41,52 @@ page_head($vm['name'] . ' — WSU Server');
       <h1 class="h1" style="margin-top:16px;word-break:break-all"><?= h($vm['name']) ?>.</h1>
       <p class="muted body-sm">VMID <?= (int)$vm['vmid'] ?> · 노드 <?= h($vm['node']) ?><?= !empty($vm['ip']) ? ' · IP <span class="mono">' . h($vm['ip']) . '</span>' : '' ?> · <?= h(fmt_time((int)$vm['created_at'])) ?> 생성</p>
     </div>
-    <div class="row" id="power" style="gap:8px" hidden>
-      <button class="btn btn-primary btn-sm" data-power="start" hidden>시작</button>
-      <button class="btn btn-soft btn-sm" data-power="shutdown" hidden>종료</button>
-      <button class="btn btn-soft btn-sm" data-power="reboot" hidden>재부팅</button>
-      <button class="btn btn-outline btn-sm" data-power="stop" hidden data-confirm="강제 종료하면 저장하지 않은 데이터가 사라질 수 있습니다. 계속할까요?">강제 종료</button>
+    <div class="row" style="gap:8px">
+      <div class="row" id="power" style="gap:8px" hidden>
+        <button class="btn btn-primary btn-sm" data-power="start" hidden>시작</button>
+        <button class="btn btn-soft btn-sm" data-power="shutdown" hidden>종료</button>
+        <button class="btn btn-soft btn-sm" data-power="reboot" hidden>재부팅</button>
+        <button class="btn btn-outline btn-sm" data-power="stop" hidden data-confirm="강제 종료하면 저장하지 않은 데이터가 사라질 수 있습니다. 계속할까요?">강제 종료</button>
+      </div>
+      <button class="btn btn-outline btn-sm" id="delete-vm" hidden data-confirm="이 서버를 삭제할까요? VM과 디스크가 완전히 삭제되며 되돌릴 수 없습니다.">서버 삭제</button>
     </div>
   </div>
 
   <div class="link-pill" style="margin-top:24px">
     <span class="label muted hide-sm">접속 링크</span>
     <code><?= h($shareUrl) ?></code>
-    <button class="btn btn-primary btn-xs" data-copy="<?= h($shareUrl) ?>">복사</button>
+    <button class="btn btn-primary btn-xs" data-copy="<?= h($shareUrl) ?>" data-copy-msg="링크를 복사했습니다.">복사</button>
   </div>
   <p class="hint" style="margin-top:8px;padding-left:16px">이 링크나 서버 이름을 아는 사람은 누구나 이 서버에 접속할 수 있습니다.</p>
+
+  <?php if (!empty($vm['ci_password'])): ?>
+    <div class="card-soft card-tight" id="cred-card" style="margin-top:16px">
+      <div class="row-between" style="gap:12px">
+        <div class="row" style="gap:16px">
+          <div>
+            <div class="caption muted">초기 계정</div>
+            <div class="mono" id="cred-user" style="margin-top:2px"><?= h(!empty($vm['ci_user']) ? $vm['ci_user'] : '템플릿 기본 계정') ?></div>
+          </div>
+          <div>
+            <div class="caption muted">초기 비밀번호</div>
+            <div class="row" style="gap:8px;margin-top:2px">
+              <code class="mono" id="cred-pass"><?= h($vm['ci_password']) ?></code>
+              <button type="button" class="btn btn-on-soft btn-xs" data-copy="<?= h($vm['ci_password']) ?>" data-copy-msg="비밀번호를 복사했습니다.">복사</button>
+            </div>
+          </div>
+          <div id="cred-ssh-wrap"<?= empty($vm['ip']) ? ' hidden' : '' ?>>
+            <div class="caption muted">SSH 접속</div>
+            <div class="row" style="gap:8px;margin-top:2px">
+              <?php $initSsh = 'ssh ' . (!empty($vm['ci_user']) ? $vm['ci_user'] . '@' : '') . ($vm['ip'] ?? ''); ?>
+              <code class="mono" id="cred-ssh"><?= h($initSsh) ?></code>
+              <button type="button" class="btn btn-on-soft btn-xs" id="cred-ssh-copy" data-copy="<?= h($initSsh) ?>" data-copy-msg="SSH 명령을 복사했습니다.">복사</button>
+            </div>
+          </div>
+        </div>
+        <span class="caption muted">Cloud-Init 자동 설정 · 접속 후 <code>passwd</code> 명령어로 비밀번호를 변경하세요.</span>
+      </div>
+    </div>
+  <?php endif; ?>
 
   <div class="form-error" id="page-error" style="margin-top:24px" hidden></div>
 
@@ -135,7 +167,7 @@ import { mountConsole } from '<?= h(url('assets/console.js')) ?>?v=1';
 const NAME = <?= json_encode($vm['name']) ?>;
 const $ = (id) => document.getElementById(id);
 const OS = { l26: 'Linux (2.6 – 6.x)', l24: 'Linux 2.4', win11: 'Windows 11 / 2022', win10: 'Windows 10 / 2016 / 2019', win8: 'Windows 8 / 2012', win7: 'Windows 7 / 2008 R2', other: '기타', solaris: 'Solaris' };
-const STATE = { creating: '복제 중', starting: '부팅 중', ready: '준비됨', error: '오류', deleting: '삭제 중', destroying: '삭제 중' };
+const STATE = { creating: '복제 중', resizing: '디스크 확장 중', starting: '부팅 중', ready: '준비됨', error: '오류', deleting: '삭제 중', destroying: '삭제 중' };
 
 let vm = null, info = null, consoleCtl = null, timer = null, autoConnected = false;
 
@@ -175,14 +207,38 @@ function renderPower(status) {
   });
 }
 
+function renderCred() {
+  if (!vm) return;
+  const userEl = $('cred-user');
+  if (userEl && vm.ci_user) userEl.textContent = vm.ci_user;
+  const sshWrap = $('cred-ssh-wrap');
+  if (!sshWrap) return;
+  const ips = info && info.ips ? info.ips.filter(i => i.type === 'ipv4') : [];
+  const ip = (ips[0] && ips[0].address) || vm.ip || '';
+  if (ip) {
+    const cmd = 'ssh ' + (vm.ci_user ? `${vm.ci_user}@` : '') + ip;
+    $('cred-ssh').textContent = cmd;
+    $('cred-ssh-copy').dataset.copy = cmd;
+    sshWrap.hidden = false;
+  }
+}
+
+function renderDelete() {
+  const btn = $('delete-vm');
+  if (!btn || !vm) return;
+  const deleting = vm.state === 'deleting' || vm.state === 'destroying' || vm.state === 'deleted';
+  btn.hidden = vm.expires_at == null || deleting;
+}
+
 function render() {
   const s = vm.state;
-  if (s === 'creating' || s === 'starting') {
+  if (s === 'creating' || s === 'resizing' || s === 'starting') {
     badge($('state-badge'), STATE[s], 'dot-busy');
     show('view-provision');
     const order = ['creating', 'starting', 'ready'];
+    const curStep = s === 'resizing' ? 'creating' : s;
     document.querySelectorAll('[data-step]').forEach(el => {
-      const i = order.indexOf(el.dataset.step), cur = order.indexOf(s);
+      const i = order.indexOf(el.dataset.step), cur = order.indexOf(curStep);
       el.className = 'step' + (i < cur ? ' done' : i === cur ? ' current' : '');
     });
     $('power').hidden = true;
@@ -192,7 +248,7 @@ function render() {
     $('power').hidden = true;
   } else if (s === 'deleting' || s === 'destroying') {
     badge($('state-badge'), '삭제 중', 'dot-busy');
-    message('서버를 삭제하고 있습니다.', '대여 기간이 끝났거나 관리자가 삭제했습니다. 잠시 후 완전히 사라집니다.', true);
+    message('서버를 삭제하고 있습니다.', '삭제가 요청되었거나 대여 기간이 끝나 서버를 정리하고 있습니다. 잠시 후 완전히 사라집니다.', true);
     $('power').hidden = true;
     consoleCtl && consoleCtl.disconnect();
   } else if (s === 'ready') {
@@ -243,6 +299,8 @@ function render() {
   $('page-error').hidden = !(vm.error && s === 'ready');
   if (vm.error && s === 'ready') $('page-error').textContent = vm.error;
   renderLease();
+  renderCred();
+  renderDelete();
 }
 
 async function poll() {
@@ -256,9 +314,12 @@ async function poll() {
   } catch (ex) {
     if (ex.status === 404) {
       badge($('state-badge'), '삭제됨', 'dot-off');
-      message('서버가 삭제되었습니다.', '대여 기간이 끝나 서버가 정리되었습니다. 새 서버를 만들 수 있습니다.', true);
+      message('서버가 삭제되었습니다.', '서버가 정리되었습니다. 새 서버를 만들 수 있습니다.', true);
       $('power').hidden = true;
+      $('delete-vm').hidden = true;
       $('lease-badge').hidden = true;
+      const cred = $('cred-card');
+      if (cred) cred.hidden = true;
       return;
     }
     $('page-error').hidden = false;
@@ -284,6 +345,24 @@ document.querySelectorAll('[data-power]').forEach(b => b.addEventListener('click
     b.textContent = label;
   }
 }));
+
+$('delete-vm').addEventListener('click', async () => {
+  const btn = $('delete-vm');
+  btn.disabled = true;
+  btn.textContent = '삭제 요청 중…';
+  try {
+    const data = await App.api('delete', { name: NAME }, 'POST');
+    vm = data.vm;
+    info = null;
+    App.toast('서버 삭제를 시작했습니다.');
+    render();
+    setTimeout(poll, 1500);
+  } catch (ex) {
+    App.toast(ex.message, 4000);
+    btn.disabled = false;
+    btn.textContent = '서버 삭제';
+  }
+});
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 setInterval(renderLease, 1000);

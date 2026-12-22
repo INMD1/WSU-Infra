@@ -227,7 +227,7 @@ admin_header('', '전체 서버', $flashes, (string)ob_get_clean());
                 $maxmem = (int)($l['maxmem'] ?? 0);
                 $cpu = $running ? (float)($l['cpu'] ?? 0) * 100 : 0;
                 $memPct = $running && $maxmem > 0 ? $mem / $maxmem * 100 : 0;
-                $busy = in_array($r['state'], ['creating', 'starting', 'deleting', 'destroying'], true);
+                $busy = in_array($r['state'], ['creating', 'resizing', 'starting', 'deleting', 'destroying'], true);
                 $permanent = $r['expires_at'] === null;
                 ?>
               <tr>

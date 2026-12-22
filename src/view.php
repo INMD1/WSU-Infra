@@ -85,6 +85,7 @@ function state_label(string $state): string
 {
     return [
         'creating'   => '복제 중',
+        'resizing'   => '디스크 확장 중',
         'starting'   => '부팅 중',
         'ready'      => '준비됨',
         'error'      => '오류',
