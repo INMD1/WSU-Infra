@@ -36,7 +36,7 @@ final class Placement
      * @return array{node: string, source_node: string, source_id: int}
      *   node = VM이 만들어질 노드, source_node/source_id = 복제할 템플릿
      */
-    public function choose(int $templateId, array $cluster): array
+    public function choose(int $templateId, array $cluster, ?int $requestedMemBytes = null): array
     {
         $template = $cluster[$templateId];
         $srcNode = (string)$template['node'];
@@ -71,7 +71,8 @@ final class Placement
             return $fallback;
         }
 
-        $node = $this->leastLoaded($candidates, $nodes, $cluster, (int)($template['maxmem'] ?? 0));
+        $mem = $requestedMemBytes !== null && $requestedMemBytes > 0 ? $requestedMemBytes : (int)($template['maxmem'] ?? 0);
+        $node = $this->leastLoaded($candidates, $nodes, $cluster, $mem);
         return ['node' => $node] + $candidates[$node];
     }
 

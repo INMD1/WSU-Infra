@@ -50,21 +50,13 @@ final class VmService
 
     // ─── 생성 ──────────────────────────────────────────────────
 
-    public function create(string $rawName, string $ip, ?int $diskGb = null): array
+    public function create(string $rawName, string $ip, ?int $diskGb = null, ?int $cpuCores = null, ?int $memGb = null): array
     {
         $name = self::normalizeName($rawName);
         if (!preg_match(self::NAME_PATTERN, $name)) {
             throw new UserError('서버 이름은 영문 소문자·숫자·하이픈(-)으로 3~32자여야 하며, 하이픈으로 시작하거나 끝날 수 없습니다.');
         }
-        if ($diskGb !== null) {
-            $maxGb = (int)config('vm.disk_max_gb');
-            if ($maxGb <= 0) {
-                throw new UserError('현재 디스크 용량 지정 기능이 비활성화되어 있습니다.');
-            }
-            if ($diskGb < 1 || $diskGb > $maxGb) {
-                throw new UserError("디스크 용량은 1~{$maxGb}GB 사이로 입력해 주세요.");
-            }
-        }
+        self::validateSpecLimits($cpuCores, $memGb, $diskGb);
         if (!Settings::int('creation_enabled')) {
             throw new UserError('현재 새 서버 생성이 일시 중단되어 있습니다.');
         }
@@ -109,7 +101,8 @@ final class VmService
                 }
             }
             // 클러스터 노드 중 어디에 만들지 결정 (node = VM이 놓일 노드, source_* = 복제할 템플릿)
-            $place = (new Placement($this->pve))->choose($templateId, $cluster);
+            $reqMemBytes = $memGb !== null ? $memGb * 1024 * 1024 * 1024 : null;
+            $place = (new Placement($this->pve))->choose($templateId, $cluster, $reqMemBytes);
             $node = $place['node'];
             $vmid = $this->allocateVmid($cluster);
             $vmIp = $this->allocateIp();
@@ -130,9 +123,9 @@ final class VmService
             $lease = max(1, Settings::int('lease_hours')) * 3600;
             $pveName = config('vm.name_prefix') . $name;
             Db::exec(
-                "INSERT INTO vms(name, pve_name, vmid, node, ip, disk_gb, ci_user, ci_password, template_id, state, creator_ip, created_at, expires_at, updated_at)
-                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 'creating', ?, ?, ?, ?)",
-                [$name, $pveName, $vmid, $node, $vmIp, $diskGb, $ciUser, $ciPassword, $place['source_id'], $ip, $now, $now + $lease, $now]
+                "INSERT INTO vms(name, pve_name, vmid, node, ip, cpu_cores, mem_gb, disk_gb, ci_user, ci_password, template_id, state, creator_ip, created_at, expires_at, updated_at)
+                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'creating', ?, ?, ?, ?)",
+                [$name, $pveName, $vmid, $node, $vmIp, $cpuCores, $memGb, $diskGb, $ciUser, $ciPassword, $place['source_id'], $ip, $now, $now + $lease, $now]
             );
             $id = (int)Db::pdo()->lastInsertId();
 
@@ -140,8 +133,18 @@ final class VmService
             if ($vmIp !== null) {
                 $desc .= "\nIP: {$vmIp}/" . (int)config('vm.ip_prefix');
             }
-            if ($diskGb !== null) {
-                $desc .= "\nDisk: {$diskGb}GB";
+            if ($cpuCores !== null || $memGb !== null || $diskGb !== null) {
+                $parts = [];
+                if ($cpuCores !== null) {
+                    $parts[] = "{$cpuCores} vCPU";
+                }
+                if ($memGb !== null) {
+                    $parts[] = "{$memGb}GB RAM";
+                }
+                if ($diskGb !== null) {
+                    $parts[] = "{$diskGb}GB Disk";
+                }
+                $desc .= "\nSpec: " . implode(', ', $parts);
             }
             $opts = [
                 'name'        => $pveName,
@@ -262,7 +265,38 @@ final class VmService
         return implode('', $chars);
     }
 
-    /** 복제 완료 직후(부팅 전) Cloud-Init ipconfig0 · ciuser · cipassword 적용 */
+    private static function validateSpecLimits(?int $cpuCores, ?int $memGb, ?int $diskGb): void
+    {
+        if ($cpuCores !== null) {
+            $max = (int)config('vm.cpu_max');
+            if ($max <= 0) {
+                throw new UserError('현재 vCPU 조정 기능이 비활성화되어 있습니다.');
+            }
+            if ($cpuCores < 1 || $cpuCores > $max) {
+                throw new UserError("vCPU는 1~{$max} 코어 사이로 입력해 주세요.");
+            }
+        }
+        if ($memGb !== null) {
+            $max = (int)config('vm.mem_max_gb');
+            if ($max <= 0) {
+                throw new UserError('현재 메모리 조정 기능이 비활성화되어 있습니다.');
+            }
+            if ($memGb < 1 || $memGb > $max) {
+                throw new UserError("메모리는 1~{$max}GB 사이로 입력해 주세요.");
+            }
+        }
+        if ($diskGb !== null) {
+            $max = (int)config('vm.disk_max_gb');
+            if ($max <= 0) {
+                throw new UserError('현재 디스크 용량 조정 기능이 비활성화되어 있습니다.');
+            }
+            if ($diskGb < 1 || $diskGb > $max) {
+                throw new UserError("디스크 용량은 1~{$max}GB 사이로 입력해 주세요.");
+            }
+        }
+    }
+
+    /** 복제 완료 직후(부팅 전) Cloud-Init(ipconfig0·ciuser·cipassword) 및 vCPU/메모리 적용 */
     private function applyCloudInit(array $vm, string $node, int $vmid): ?array
     {
         $params = [];
@@ -280,6 +314,13 @@ final class VmService
         }
         if (!empty($vm['ci_password'])) {
             $params['cipassword'] = (string)$vm['ci_password'];
+        }
+        if (!empty($vm['cpu_cores'])) {
+            $params['sockets'] = 1;
+            $params['cores'] = (int)$vm['cpu_cores'];
+        }
+        if (!empty($vm['mem_gb'])) {
+            $params['memory'] = (int)$vm['mem_gb'] * 1024;
         }
         if ($params) {
             $this->pve->setVmConfig($node, $vmid, $params);
@@ -395,7 +436,7 @@ final class VmService
                         return false;
                     }
                     $conf = null;
-                    if (!empty($vm['ip']) || !empty($vm['ci_password']) || !empty($vm['ci_user'])) {
+                    if (!empty($vm['ip']) || !empty($vm['ci_password']) || !empty($vm['ci_user']) || !empty($vm['cpu_cores']) || !empty($vm['mem_gb'])) {
                         $conf = $this->applyCloudInit($vm, $node, $vmid);
                     }
                     if (!empty($vm['disk_gb'])) {
@@ -591,6 +632,86 @@ final class VmService
         $this->update($vm, ['last_error' => null]);
     }
 
+    /**
+     * 준비 완료된 VM의 vCPU · 메모리 · 디스크(확장 전용) 사양 변경.
+     * @return array{changed: bool, hw_changed: bool, disk_resized: bool, pending_restart: bool}
+     */
+    public function resize(array $vm, ?int $cpuCores, ?int $memGb, ?int $diskGb): array
+    {
+        if ($vm['state'] !== 'ready') {
+            throw new UserError('서버가 준비된 뒤에 사양을 변경할 수 있습니다.');
+        }
+        if ($cpuCores === null && $memGb === null && $diskGb === null) {
+            throw new UserError('변경할 사양을 하나 이상 입력해 주세요.');
+        }
+        self::validateSpecLimits($cpuCores, $memGb, $diskGb);
+
+        $node = $vm['node'];
+        $vmid = (int)$vm['vmid'];
+        $status = $this->pve->vmStatus($node, $vmid);
+        $conf = $this->pve->vmConfig($node, $vmid);
+        $running = ($status['status'] ?? '') === 'running';
+
+        // 디스크는 축소 불가하므로 먼저 검증
+        $diskTarget = null;
+        if ($diskGb !== null) {
+            $disk = self::primaryDisk($conf);
+            if ($disk === null) {
+                throw new UserError('확장할 주 디스크를 찾을 수 없습니다.');
+            }
+            $curGb = $disk['bytes'] > 0 ? (int)ceil($disk['bytes'] / (1024 * 1024 * 1024)) : 0;
+            if ($curGb > 0 && $diskGb < $curGb) {
+                throw new UserError("디스크는 현재 크기({$curGb}GB)보다 줄일 수 없습니다.");
+            }
+            if ($curGb === 0 || $diskGb > $curGb) {
+                $diskTarget = $disk['key'];
+            }
+        }
+
+        $cfgParams = [];
+        $dbFields = ['last_error' => null];
+        if ($cpuCores !== null) {
+            $curSockets = (int)($conf['sockets'] ?? 1);
+            $curCores = (int)($conf['cores'] ?? 1);
+            if ($curSockets !== 1 || $curCores !== $cpuCores) {
+                $cfgParams['sockets'] = 1;
+                $cfgParams['cores'] = $cpuCores;
+            }
+            $dbFields['cpu_cores'] = $cpuCores;
+        }
+        if ($memGb !== null) {
+            $targetMb = $memGb * 1024;
+            if ((int)($conf['memory'] ?? 0) !== $targetMb) {
+                $cfgParams['memory'] = $targetMb;
+            }
+            $dbFields['mem_gb'] = $memGb;
+        }
+
+        $hwChanged = false;
+        if ($cfgParams) {
+            $this->pve->setVmConfig($node, $vmid, $cfgParams);
+            $hwChanged = true;
+        }
+
+        $diskResized = false;
+        if ($diskTarget !== null && $diskGb !== null) {
+            $this->pve->resizeDisk($node, $vmid, $diskTarget, $diskGb . 'G');
+            $dbFields['disk_gb'] = $diskGb;
+            $diskResized = true;
+        }
+
+        if ($hwChanged || $diskResized) {
+            $this->update($vm, $dbFields);
+        }
+
+        return [
+            'changed'         => $hwChanged || $diskResized,
+            'hw_changed'      => $hwChanged,
+            'disk_resized'    => $diskResized,
+            'pending_restart' => $hwChanged && $running,
+        ];
+    }
+
     // ─── 정기 작업 ─────────────────────────────────────────────
 
     /** 만료된 VM 삭제 요청 + 진행 중인 VM 상태 전진. @return array 처리 로그 */
@@ -687,9 +808,11 @@ final class VmService
             'netin'    => (int)($status['netin'] ?? 0),
             'netout'   => (int)($status['netout'] ?? 0),
             'ostype'   => (string)($conf['ostype'] ?? ''),
-            'cores'    => (int)($conf['cores'] ?? 1),
-            'sockets'  => (int)($conf['sockets'] ?? 1),
-            'net'      => $net,
+            'cores'        => (int)($conf['cores'] ?? 1),
+            'sockets'      => (int)($conf['sockets'] ?? 1),
+            'config_cpus'  => (int)($conf['cores'] ?? 1) * (int)($conf['sockets'] ?? 1),
+            'config_mem_mb'=> (int)($conf['memory'] ?? 0),
+            'net'          => $net,
             'ciuser'   => (string)($conf['ciuser'] ?? ''),
             'agent'    => !empty($conf['agent']) && !str_starts_with((string)$conf['agent'], '0'),
             'ips'      => $running && !empty($conf['agent']) ? $this->pve->guestIps($node, $vmid) : [],

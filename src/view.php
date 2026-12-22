@@ -5,6 +5,7 @@ declare(strict_types=1);
 function page_head(string $title, array $opt = []): void
 {
     $nav = $opt['nav'] ?? [
+        ['href' => url('servers.php'), 'label' => '서버 목록'],
         ['href' => url('index.php#open'), 'label' => '내 서버 열기'],
     ];
     $cta = array_key_exists('cta', $opt) ? $opt['cta'] : ['href' => url('index.php'), 'label' => '서버 만들기'];
@@ -59,6 +60,7 @@ function page_foot(array $opt = []): void
     <div class="footer-cols">
       <div>
         <a class="em" href="<?= h(url('index.php')) ?>">서버 만들기</a>
+        <a href="<?= h(url('servers.php')) ?>">활성 서버 목록</a>
         <a href="<?= h(url('index.php#open')) ?>">내 서버 열기</a>
       </div>
       <div>

@@ -4,9 +4,10 @@ declare(strict_types=1);
 /**
  * 사용자용 JSON API. 회원가입이 없으므로 "서버 이름"이 곧 접근 키입니다.
  *
- *   POST create  name=...                → 새 VM 생성
+ *   POST create  name=...                → 새 VM 생성 (선택: cpu_cores, mem_gb, disk_gb)
  *   GET  status  name=...                → 상태 + 상세 정보 (상태 전이도 함께 진행)
  *   POST power   name=... op=start|...   → 전원 제어
+ *   POST resize  name=...                → 사양 변경 (cpu_cores, mem_gb, disk_gb)
  *   POST delete  name=...                → 임시 VM 삭제
  *   POST vnc     name=...                → noVNC 접속용 일회성 티켓
  */
@@ -33,21 +34,29 @@ function load_vm(): array
     return $vm;
 }
 
+/** 선택 정수 파라미터 파싱 (비어 있으면 null) */
+function post_opt_int(string $key, string $label): ?int
+{
+    $raw = trim((string)($_POST[$key] ?? ''));
+    if ($raw === '') {
+        return null;
+    }
+    if (!ctype_digit($raw)) {
+        throw new UserError("{$label}은(는) 정수로 입력해 주세요.");
+    }
+    return (int)$raw;
+}
+
 try {
     switch ($action) {
         case 'create':
             if ($method !== 'POST') {
                 json_out(['error' => 'POST 만 허용됩니다.'], 405);
             }
-            $rawDisk = trim((string)($_POST['disk_gb'] ?? ''));
-            $diskGb = null;
-            if ($rawDisk !== '') {
-                if (!ctype_digit($rawDisk)) {
-                    throw new UserError('디스크 용량은 정수(GB)로 입력해 주세요.');
-                }
-                $diskGb = (int)$rawDisk;
-            }
-            $vm = vms()->create((string)($_POST['name'] ?? ''), client_ip(), $diskGb);
+            $cpuCores = post_opt_int('cpu_cores', 'vCPU');
+            $memGb = post_opt_int('mem_gb', '메모리');
+            $diskGb = post_opt_int('disk_gb', '디스크 용량');
+            $vm = vms()->create((string)($_POST['name'] ?? ''), client_ip(), $diskGb, $cpuCores, $memGb);
             json_out(['vm' => vm_public(vms()->advance($vm))]);
 
         case 'status':
@@ -70,6 +79,19 @@ try {
             $vm = load_vm();
             vms()->power($vm, (string)($_POST['op'] ?? ''));
             json_out(['ok' => true]);
+
+        case 'resize':
+            if ($method !== 'POST') {
+                json_out(['error' => 'POST 만 허용됩니다.'], 405);
+            }
+            $vm = load_vm();
+            $res = vms()->resize(
+                $vm,
+                post_opt_int('cpu_cores', 'vCPU'),
+                post_opt_int('mem_gb', '메모리'),
+                post_opt_int('disk_gb', '디스크 용량')
+            );
+            json_out(['ok' => true] + $res);
 
         case 'delete':
             if ($method !== 'POST') {

@@ -7,10 +7,14 @@ $lease = max(1, Settings::int('lease_hours'));
 $leaseText = $lease % 24 === 0 ? ($lease / 24 === 1 ? '하루' : ($lease / 24) . '일') : "{$lease}시간";
 $ready = proxmox_configured();
 $enabled = $ready && (bool)Settings::int('creation_enabled');
+$cpuMax = (int)config('vm.cpu_max');
+$memMaxGb = (int)config('vm.mem_max_gb');
 $diskMaxGb = (int)config('vm.disk_max_gb');
+$hasSpec = $cpuMax > 0 || $memMaxGb > 0 || $diskMaxGb > 0;
 $prefill = VmService::normalizeName((string)($_GET['name'] ?? ''));
 
 page_head('서버 만들기 — WSU Server', ['cta' => null, 'nav' => [
+    ['href' => url('servers.php'), 'label' => '서버 목록'],
     ['href' => url('index.php#open'), 'label' => '내 서버 열기'],
     ['href' => url('admin/'), 'label' => '관리자'],
 ]]);
@@ -31,15 +35,30 @@ page_head('서버 만들기 — WSU Server', ['cta' => null, 'nav' => [
                placeholder="서버 이름 (예: quiet-otter-2048)" value="<?= h($prefill) ?>" aria-label="서버 이름" required>
         <button type="button" class="btn btn-on-soft btn-xs affix-btn" id="random" title="무작위 이름 만들기">무작위</button>
       </div>
-      <?php if ($diskMaxGb > 0): ?>
-        <div class="input-affix" id="disk-field">
-          <input class="input" id="disk_gb" name="disk_gb" type="number" inputmode="numeric" min="1" max="<?= $diskMaxGb ?>" step="1"
-                 placeholder="디스크 용량 (비우면 기본 크기 · 최대 <?= $diskMaxGb ?>GB)" aria-label="디스크 용량 (GB)">
-          <span class="caption muted affix-btn" style="padding:0 12px;pointer-events:none">GB</span>
+      <?php if ($hasSpec): ?>
+        <div id="spec-fields" class="grid grid-3" style="gap:8px">
+          <?php if ($cpuMax > 0): ?>
+            <label class="field">
+              <span class="caption muted" style="display:block;margin-bottom:4px">vCPU (최대 <?= $cpuMax ?>)</span>
+              <input class="input input-sm" id="cpu_cores" name="cpu_cores" type="number" inputmode="numeric" min="1" max="<?= $cpuMax ?>" step="1" placeholder="기본값">
+            </label>
+          <?php endif; ?>
+          <?php if ($memMaxGb > 0): ?>
+            <label class="field">
+              <span class="caption muted" style="display:block;margin-bottom:4px">메모리 GB (최대 <?= $memMaxGb ?>)</span>
+              <input class="input input-sm" id="mem_gb" name="mem_gb" type="number" inputmode="numeric" min="1" max="<?= $memMaxGb ?>" step="1" placeholder="기본값">
+            </label>
+          <?php endif; ?>
+          <?php if ($diskMaxGb > 0): ?>
+            <label class="field">
+              <span class="caption muted" style="display:block;margin-bottom:4px">디스크 GB (최대 <?= $diskMaxGb ?>)</span>
+              <input class="input input-sm" id="disk_gb" name="disk_gb" type="number" inputmode="numeric" min="1" max="<?= $diskMaxGb ?>" step="1" placeholder="기본값">
+            </label>
+          <?php endif; ?>
         </div>
       <?php endif; ?>
       <p class="hint" id="hint-create">영문 소문자·숫자·하이픈, 3~32자. 이름이나 링크를 아는 사람은 누구나 접속할 수 있습니다.</p>
-      <p class="hint" id="hint-open" hidden>서버를 만들 때 정한 이름을 입력하세요.</p>
+      <p class="hint" id="hint-open" hidden>서버를 만들 때 정한 이름을 입력하세요. 이름을 잊었다면 <a href="<?= h(url('servers.php')) ?>">활성 서버 목록</a>에서 찾을 수 있습니다.</p>
       <div class="form-error" id="form-error" hidden></div>
       <button class="btn btn-primary btn-block" id="submit" type="submit" <?= $enabled ? '' : 'disabled' ?>>서버 만들기</button>
       <?php if (!$enabled): ?>
@@ -53,13 +72,15 @@ page_head('서버 만들기 — WSU Server', ['cta' => null, 'nav' => [
 document.addEventListener('DOMContentLoaded', () => {
   const form = document.getElementById('main-form');
   const input = document.getElementById('name');
-  const diskField = document.getElementById('disk-field');
+  const specFields = document.getElementById('spec-fields');
+  const cpuInput = document.getElementById('cpu_cores');
+  const memInput = document.getElementById('mem_gb');
   const diskInput = document.getElementById('disk_gb');
   const submit = document.getElementById('submit');
   const err = document.getElementById('form-error');
   const tabs = document.querySelectorAll('[data-mode]');
   const creationEnabled = <?= $enabled ? 'true' : 'false' ?>;
-  const diskMaxGb = <?= $diskMaxGb ?>;
+  const specMax = { cpu: <?= $cpuMax ?>, mem: <?= $memMaxGb ?>, disk: <?= $diskMaxGb ?> };
   const vmBase = <?= json_encode(url('vm.php'), JSON_UNESCAPED_SLASHES) ?>;
   let mode = location.hash === '#open' ? 'open' : 'create';
 
@@ -69,7 +90,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('hint-create').hidden = m !== 'create';
     document.getElementById('hint-open').hidden = m !== 'open';
     document.getElementById('random').hidden = m !== 'create';
-    if (diskField) diskField.hidden = m !== 'create';
+    if (specFields) specFields.hidden = m !== 'create';
     const note = document.getElementById('disabled-note');
     if (note) note.hidden = m !== 'create';
     submit.textContent = m === 'create' ? '서버 만들기' : '서버 열기';
@@ -100,14 +121,21 @@ document.addEventListener('DOMContentLoaded', () => {
     if (mode === 'open') return go();
 
     const params = { name };
-    if (diskInput && diskInput.value.trim() !== '') {
-      const gb = Number(diskInput.value.trim());
-      if (!Number.isInteger(gb) || gb < 1 || gb > diskMaxGb) {
-        err.textContent = `디스크 용량은 1~${diskMaxGb}GB 사이의 정수로 입력하세요.`;
-        err.hidden = false;
-        return;
+    const checks = [
+      [cpuInput, 'cpu_cores', specMax.cpu, 'vCPU', '코어'],
+      [memInput, 'mem_gb', specMax.mem, '메모리', 'GB'],
+      [diskInput, 'disk_gb', specMax.disk, '디스크 용량', 'GB'],
+    ];
+    for (const [el, key, max, label, unit] of checks) {
+      if (el && el.value.trim() !== '') {
+        const v = Number(el.value.trim());
+        if (!Number.isInteger(v) || v < 1 || v > max) {
+          err.textContent = `${label}은(는) 1~${max}${unit} 사이의 정수로 입력하세요.`;
+          err.hidden = false;
+          return;
+        }
+        params[key] = String(v);
       }
-      params.disk_gb = String(gb);
     }
 
     submit.disabled = true;

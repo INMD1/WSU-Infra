@@ -20,6 +20,7 @@ if (!$vm) {
     <?php if (preg_match(VmService::NAME_PATTERN, $name)): ?>
       <a class="btn btn-primary" href="<?= h(url('index.php?name=' . rawurlencode($name))) ?>">이 이름으로 새로 만들기</a>
     <?php endif; ?>
+    <a class="btn btn-outline" href="<?= h(url('servers.php')) ?>">활성 서버 목록</a>
     <a class="btn btn-outline" href="<?= h(url('index.php#open')) ?>">다른 이름으로 열기</a>
   </div>
 </section>
@@ -29,6 +30,10 @@ if (!$vm) {
 }
 
 $shareUrl = vm_url($vm['name'], true);
+$cpuMax = (int)config('vm.cpu_max');
+$memMaxGb = (int)config('vm.mem_max_gb');
+$diskMaxGb = (int)config('vm.disk_max_gb');
+$canResize = $cpuMax > 0 || $memMaxGb > 0 || $diskMaxGb > 0;
 page_head($vm['name'] . ' — WSU Server');
 ?>
 <section class="container section" style="padding-top:56px">
@@ -136,7 +141,12 @@ page_head($vm['name'] . ' — WSU Server');
 
     <div class="grid grid-2" style="margin-top:16px">
       <div class="card">
-        <div class="card-head"><h3 class="title">사양.</h3></div>
+        <div class="card-head">
+          <h3 class="title">사양.</h3>
+          <?php if ($canResize): ?>
+            <button type="button" class="btn btn-soft btn-xs" id="spec-toggle">사양 변경</button>
+          <?php endif; ?>
+        </div>
         <dl class="kv">
           <dt>vCPU</dt><dd id="d-cpu">—</dd>
           <dt>메모리</dt><dd id="d-mem">—</dd>
@@ -145,6 +155,36 @@ page_head($vm['name'] . ' — WSU Server');
           <dt>VMID / 노드</dt><dd><?= (int)$vm['vmid'] ?> / <?= h($vm['node']) ?></dd>
           <dt>템플릿</dt><dd><?= (int)$vm['template_id'] ?></dd>
         </dl>
+        <?php if ($canResize): ?>
+          <form id="spec-form" class="stack-sm" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--hairline-soft)" hidden>
+            <div class="grid grid-3" style="gap:8px">
+              <?php if ($cpuMax > 0): ?>
+                <label class="field">
+                  <span class="caption muted" style="display:block;margin-bottom:4px">vCPU (최대 <?= $cpuMax ?>)</span>
+                  <input class="input input-sm" id="r-cpu" type="number" inputmode="numeric" min="1" max="<?= $cpuMax ?>" step="1">
+                </label>
+              <?php endif; ?>
+              <?php if ($memMaxGb > 0): ?>
+                <label class="field">
+                  <span class="caption muted" style="display:block;margin-bottom:4px">메모리 GB (최대 <?= $memMaxGb ?>)</span>
+                  <input class="input input-sm" id="r-mem" type="number" inputmode="numeric" min="1" max="<?= $memMaxGb ?>" step="1">
+                </label>
+              <?php endif; ?>
+              <?php if ($diskMaxGb > 0): ?>
+                <label class="field">
+                  <span class="caption muted" style="display:block;margin-bottom:4px">디스크 GB (최대 <?= $diskMaxGb ?>)</span>
+                  <input class="input input-sm" id="r-disk" type="number" inputmode="numeric" min="1" max="<?= $diskMaxGb ?>" step="1">
+                </label>
+              <?php endif; ?>
+            </div>
+            <p class="hint">디스크는 늘리기만 가능합니다. 실행 중 변경한 vCPU·메모리는 서버를 종료한 뒤 다시 시작해야 적용됩니다.</p>
+            <div class="form-error" id="spec-error" hidden></div>
+            <div class="row" style="justify-content:flex-end;gap:8px">
+              <button type="button" class="btn btn-soft btn-xs" id="spec-cancel">취소</button>
+              <button type="submit" class="btn btn-primary btn-xs" id="spec-submit">적용</button>
+            </div>
+          </form>
+        <?php endif; ?>
       </div>
       <div class="card">
         <div class="card-head"><h3 class="title">네트워크.</h3></div>
@@ -161,6 +201,7 @@ page_head($vm['name'] . ' — WSU Server');
 import { mountConsole } from '<?= h(url('assets/console.js')) ?>?v=1';
 
 const NAME = <?= json_encode($vm['name']) ?>;
+const SPEC_MAX = { cpu: <?= $cpuMax ?>, mem: <?= $memMaxGb ?>, disk: <?= $diskMaxGb ?> };
 const $ = (id) => document.getElementById(id);
 const OS = { l26: 'Linux (2.6 – 6.x)', l24: 'Linux 2.4', win11: 'Windows 11 / 2022', win10: 'Windows 10 / 2016 / 2019', win8: 'Windows 8 / 2012', win7: 'Windows 7 / 2008 R2', other: '기타', solaris: 'Solaris' };
 const STATE = { creating: '복제 중', resizing: '디스크 확장 중', starting: '부팅 중', ready: '준비됨', error: '오류', deleting: '삭제 중', destroying: '삭제 중' };
@@ -259,8 +300,15 @@ function render() {
       $('s-mem').innerHTML = `${memPct.toFixed(0)}<small>% · ${running ? App.bytes(info.mem) : '0 B'}</small>`;
       $('m-mem').style.width = memPct + '%';
 
-      $('d-cpu').textContent = `${info.cores} 코어 × ${info.sockets} 소켓`;
-      $('d-mem').textContent = App.bytes(info.maxmem);
+      const cfgCpus = info.config_cpus || (info.cores * info.sockets);
+      const liveCpus = info.cpus || cfgCpus;
+      $('d-cpu').textContent = (running && cfgCpus !== liveCpus)
+        ? `${liveCpus} vCPU (재시작 후 ${cfgCpus} vCPU 적용)`
+        : `${info.cores} 코어 × ${info.sockets} 소켓`;
+      const cfgMemBytes = info.config_mem_mb ? info.config_mem_mb * 1024 * 1024 : info.maxmem;
+      $('d-mem').textContent = (running && cfgMemBytes && Math.abs(cfgMemBytes - info.maxmem) >= 1024 * 1024)
+        ? `${App.bytes(info.maxmem)} (재시작 후 ${App.bytes(cfgMemBytes)} 적용)`
+        : App.bytes(info.maxmem);
       $('d-disk').textContent = info.maxdisk ? App.bytes(info.maxdisk) : '—';
       $('d-os').textContent = OS[info.ostype] || info.ostype || '—';
 
@@ -354,6 +402,85 @@ $('delete-vm').addEventListener('click', async () => {
     btn.textContent = '서버 삭제';
   }
 });
+
+const specToggle = $('spec-toggle');
+const specForm = $('spec-form');
+if (specToggle && specForm) {
+  const specErr = $('spec-error');
+  const specSubmit = $('spec-submit');
+  let specOrig = { cpu: 0, mem: 0, disk: 0 };
+  const fillSpecForm = () => {
+    if (!info) return;
+    const cpuEl = $('r-cpu'), memEl = $('r-mem'), diskEl = $('r-disk');
+    const curCpu = info.config_cpus || (info.cores * info.sockets) || 1;
+    const curMemGb = Math.max(1, Math.round((info.config_mem_mb ? info.config_mem_mb / 1024 : info.maxmem / (1024 ** 3)) || 1));
+    const curDiskGb = info.maxdisk ? Math.max(1, Math.ceil(info.maxdisk / (1024 ** 3))) : 1;
+    specOrig = { cpu: curCpu, mem: curMemGb, disk: curDiskGb };
+    if (cpuEl) cpuEl.value = String(curCpu);
+    if (memEl) memEl.value = String(curMemGb);
+    if (diskEl) { diskEl.min = String(curDiskGb); diskEl.value = String(curDiskGb); }
+    specErr.hidden = true;
+  };
+  specToggle.addEventListener('click', () => {
+    const showForm = specForm.hidden;
+    if (showForm) fillSpecForm();
+    specForm.hidden = !showForm;
+  });
+  $('spec-cancel').addEventListener('click', () => { specForm.hidden = true; specErr.hidden = true; });
+  specForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    specErr.hidden = true;
+    const params = { name: NAME };
+    const checks = [
+      [$('r-cpu'), 'cpu_cores', specOrig.cpu, 1, SPEC_MAX.cpu, 'vCPU', '코어'],
+      [$('r-mem'), 'mem_gb', specOrig.mem, 1, SPEC_MAX.mem, '메모리', 'GB'],
+      [$('r-disk'), 'disk_gb', specOrig.disk, specOrig.disk || 1, SPEC_MAX.disk, '디스크', 'GB'],
+    ];
+    let changed = false;
+    for (const [el, key, orig, min, max, label, unit] of checks) {
+      if (el && el.value.trim() !== '') {
+        const v = Number(el.value.trim());
+        if (v === orig) continue;
+        if (!Number.isInteger(v) || v < min || v > max) {
+          specErr.textContent = `${label}은(는) ${min}~${max}${unit} 사이의 정수로 입력하세요.`;
+          specErr.hidden = false;
+          return;
+        }
+        params[key] = String(v);
+        changed = true;
+      }
+    }
+    if (!changed) {
+      App.toast('변경된 사양이 없습니다.');
+      specForm.hidden = true;
+      return;
+    }
+    specSubmit.disabled = true;
+    specSubmit.textContent = '적용 중…';
+    try {
+      const res = await App.api('resize', params, 'POST');
+      if (!res.changed) {
+        App.toast('변경된 사양이 없습니다.');
+      } else if (res.pending_restart && res.disk_resized) {
+        App.toast('디스크를 확장했고 vCPU·메모리 변경을 예약했습니다. 종료 후 다시 시작하면 적용됩니다.', 4500);
+      } else if (res.pending_restart) {
+        App.toast('vCPU·메모리 변경을 예약했습니다. 서버를 종료한 뒤 다시 시작하면 적용됩니다.', 4500);
+      } else if (res.disk_resized) {
+        App.toast('디스크를 확장했습니다. 실행 중이면 게스트 OS에서 파티션 확장이 필요할 수 있습니다.', 4500);
+      } else {
+        App.toast('사양을 변경했습니다.');
+      }
+      specForm.hidden = true;
+      setTimeout(poll, 800);
+    } catch (ex) {
+      specErr.textContent = ex.message;
+      specErr.hidden = false;
+    } finally {
+      specSubmit.disabled = false;
+      specSubmit.textContent = '적용';
+    }
+  });
+}
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 setInterval(renderLease, 1000);

@@ -186,6 +186,8 @@ function vm_public(array $vm): array
         'vmid'       => (int)$vm['vmid'],
         'node'       => $vm['node'],
         'ip'         => ($vm['ip'] ?? '') !== '' ? (string)$vm['ip'] : null,
+        'cpu_cores'  => isset($vm['cpu_cores']) && $vm['cpu_cores'] !== null ? (int)$vm['cpu_cores'] : null,
+        'mem_gb'     => isset($vm['mem_gb']) && $vm['mem_gb'] !== null ? (int)$vm['mem_gb'] : null,
         'disk_gb'    => isset($vm['disk_gb']) && $vm['disk_gb'] !== null ? (int)$vm['disk_gb'] : null,
         'ci_user'    => ($vm['ci_user'] ?? '') !== '' ? (string)$vm['ci_user'] : null,
         'ci_password'=> ($vm['ci_password'] ?? '') !== '' ? (string)$vm['ci_password'] : null,

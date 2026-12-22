@@ -29,6 +29,8 @@ final class AppConfig
         'vm.ip_prefix'         => ['int', 24],
         'vm.ip_gateway'        => ['string', '10.10.10.1'],
         'vm.ci_user'           => ['string', ''],
+        'vm.cpu_max'           => ['int', 16],
+        'vm.mem_max_gb'        => ['int', 64],
         'vm.disk_max_gb'       => ['int', 500],
         'admin.password_hash'  => ['string', ''],
         'vnc_ws_path'          => ['string', '/pve-ws'],

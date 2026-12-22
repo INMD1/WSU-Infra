@@ -82,6 +82,14 @@ final class Db
             // 사용자가 요청한 디스크 크기 (GB, null 이면 템플릿 기본 크기)
             $pdo->exec('ALTER TABLE vms ADD COLUMN disk_gb INTEGER');
         }
+        if (!in_array('cpu_cores', $cols, true)) {
+            // 사용자가 요청한 vCPU 수 (null 이면 템플릿 기본값)
+            $pdo->exec('ALTER TABLE vms ADD COLUMN cpu_cores INTEGER');
+        }
+        if (!in_array('mem_gb', $cols, true)) {
+            // 사용자가 요청한 메모리 크기 (GB, null 이면 템플릿 기본값)
+            $pdo->exec('ALTER TABLE vms ADD COLUMN mem_gb INTEGER');
+        }
         if (!in_array('ci_user', $cols, true)) {
             // Cloud-Init 초기 계정명
             $pdo->exec('ALTER TABLE vms ADD COLUMN ci_user TEXT');
