@@ -102,6 +102,16 @@ function fmt_time(?int $ts): string
     return $ts ? date('Y-m-d H:i', $ts) : '—';
 }
 
+/** php-mbstring 확장 없이도 동작하는 UTF-8 문자열 자르기 */
+function str_clip(string $s, int $max = 60): string
+{
+    if (function_exists('mb_strimwidth')) {
+        return mb_strimwidth($s, 0, $max, '…', 'UTF-8');
+    }
+    $clipped = preg_replace('/^(.{' . $max . '}).+/us', '$1…', $s);
+    return $clipped ?? (strlen($s) > $max ? substr($s, 0, $max) . '…' : $s);
+}
+
 function fmt_remaining(?int $expires): string
 {
     if ($expires === null) {

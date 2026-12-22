@@ -242,7 +242,7 @@ admin_header('', '전체 서버', $flashes, (string)ob_get_clean());
                   <?php else: ?>
                     <span class="badge"><span class="dot <?= $busy ? 'dot-busy' : 'dot-err' ?>"></span><?= h(state_label($r['state'])) ?></span>
                   <?php endif; ?>
-                  <?php if ($r['last_error']): ?><div class="caption muted" style="max-width:220px;margin-top:4px" title="<?= h($r['last_error']) ?>"><?= h(mb_strimwidth($r['last_error'], 0, 60, '…')) ?></div><?php endif; ?>
+                  <?php if ($r['last_error']): ?><div class="caption muted" style="max-width:220px;margin-top:4px" title="<?= h($r['last_error']) ?>"><?= h(str_clip((string)$r['last_error'], 60)) ?></div><?php endif; ?>
                 </td>
                 <td class="num"><?= $running ? number_format($cpu, 1) . '%' : '—' ?><?php if ($running): ?><div class="mini-meter"><span style="width:<?= min(100, $cpu) ?>%"></span></div><?php endif; ?></td>
                 <td class="num"><?= $running ? h(fmt_bytes($mem)) . ' / ' . h(fmt_bytes($maxmem)) : ($maxmem > 0 ? h(fmt_bytes($maxmem)) : '—') ?><?php if ($running): ?><div class="mini-meter"><span style="width:<?= $memPct ?>%"></span></div><?php endif; ?></td>
