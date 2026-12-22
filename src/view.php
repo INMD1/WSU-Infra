@@ -21,7 +21,7 @@ function page_head(string $title, array $opt = []): void
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="<?= h(url('assets/app.css')) ?>?v=2">
-<script src="<?= h(url('assets/app.js')) ?>?v=1" defer></script>
+<script src="<?= h(url('assets/app.js')) ?>?v=2" defer></script>
 </head>
 <body class="<?= h($bodyClass) ?>">
 <?php if (empty($opt['bare'])): ?>

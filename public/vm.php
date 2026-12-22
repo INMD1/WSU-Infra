@@ -198,7 +198,7 @@ page_head($vm['name'] . ' — WSU Server');
 </section>
 
 <script type="module">
-import { mountConsole } from '<?= h(url('assets/console.js')) ?>?v=1';
+import { mountConsole } from '<?= h(url('assets/console.js')) ?>?v=2';
 
 const NAME = <?= json_encode($vm['name']) ?>;
 const SPEC_MAX = { cpu: <?= $cpuMax ?>, mem: <?= $memMaxGb ?>, disk: <?= $diskMaxGb ?> };
@@ -206,7 +206,7 @@ const $ = (id) => document.getElementById(id);
 const OS = { l26: 'Linux (2.6 – 6.x)', l24: 'Linux 2.4', win11: 'Windows 11 / 2022', win10: 'Windows 10 / 2016 / 2019', win8: 'Windows 8 / 2012', win7: 'Windows 7 / 2008 R2', other: '기타', solaris: 'Solaris' };
 const STATE = { creating: '복제 중', resizing: '디스크 확장 중', starting: '부팅 중', ready: '준비됨', error: '오류', deleting: '삭제 중', destroying: '삭제 중' };
 
-let vm = null, info = null, consoleCtl = null, timer = null, autoConnected = false;
+let vm = null, info = null, consoleCtl = null, timer = null, autoConnected = false, polling = false;
 
 function badge(el, text, dotClass, ink = false) {
   el.className = 'badge' + (ink ? ' badge-ink' : '');
@@ -332,7 +332,7 @@ function render() {
       $('d-agent-hint').hidden = (info.agent && (ips.length > 0 || !running)) || Boolean(vm.ip);
       renderPower(info.status);
 
-      if (running && !autoConnected) { autoConnected = true; consoleCtl.connect(); }
+      if (running && !autoConnected) { autoConnected = true; consoleCtl.connect(true); }
     }
   }
   $('page-error').hidden = !(vm.error && s === 'ready');
@@ -343,6 +343,8 @@ function render() {
 }
 
 async function poll() {
+  if (polling) return;
+  polling = true;
   clearTimeout(timer);
   try {
     const data = await App.api('status', { name: NAME });
@@ -363,6 +365,8 @@ async function poll() {
     }
     $('page-error').hidden = false;
     $('page-error').textContent = ex.message;
+  } finally {
+    polling = false;
   }
   const transient = vm && vm.state !== 'ready';
   timer = setTimeout(poll, transient ? 2500 : (document.hidden ? 30000 : 5000));

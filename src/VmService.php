@@ -420,18 +420,36 @@ final class VmService
 
     // ─── 상태 전이 ─────────────────────────────────────────────
 
-    /** 진행 가능한 만큼 상태를 전진시키고 최신 레코드를 돌려줌 */
+    /** 진행 가능한 만큼 상태를 전진시키고 최신 레코드를 돌려줌 (동시 폴링/cron 중복 전이 방지) */
     public function advance(array $vm): array
     {
-        for ($i = 0; $i < 4 && in_array($vm['state'], self::TRANSIENT, true); $i++) {
-            $moved = $this->step($vm);
-            // step 이 마지막으로 상태를 기록하고 false 를 돌려줄 수도 있으므로(starting → ready 등) 항상 다시 읽음
-            $vm = self::find((int)$vm['id']) ?? $vm;
-            if (!$moved) {
-                break;
+        if (!in_array($vm['state'], self::TRANSIENT, true)) {
+            return $vm;
+        }
+        $id = (int)$vm['id'];
+        $lock = @fopen(dirname((string)config('db_path')) . '/advance-' . ($id % 32) . '.lock', 'c');
+        if ($lock !== false && !flock($lock, LOCK_EX | LOCK_NB)) {
+            fclose($lock);
+            // 다른 요청(폴링/cron)이 이미 상태 전이를 진행 중이므로 중복 start 등을 방지
+            return self::find($id) ?? $vm;
+        }
+        try {
+            $vm = self::find($id) ?? $vm;
+            for ($i = 0; $i < 4 && in_array($vm['state'], self::TRANSIENT, true); $i++) {
+                $moved = $this->step($vm);
+                // step 이 마지막으로 상태를 기록하고 false 를 돌려줄 수도 있으므로(starting → ready 등) 항상 다시 읽음
+                $vm = self::find($id) ?? $vm;
+                if (!$moved) {
+                    break;
+                }
+            }
+            return $vm;
+        } finally {
+            if ($lock !== false) {
+                flock($lock, LOCK_UN);
+                fclose($lock);
             }
         }
-        return $vm;
     }
 
     /** @return bool 상태가 바뀌어 바로 다음 단계를 시도할 수 있으면 true */
@@ -483,8 +501,9 @@ final class VmService
                     if ($r === null) {
                         return false;
                     }
+                    $ok = $r === true || stripos((string)$r, 'already running') !== false;
                     // 시작이 실패해도 VM 자체는 존재하므로 ready 로 두고 오류만 기록 (대시보드에서 재시작 가능)
-                    $this->update($vm, ['state' => 'ready', 'task_upid' => null, 'last_error' => $r === true ? null : "시작 실패: {$r}"]);
+                    $this->update($vm, ['state' => 'ready', 'task_upid' => null, 'last_error' => $ok ? null : "시작 실패: {$r}"]);
                     return false;
 
                 case 'deleting':

@@ -35,6 +35,8 @@ export function mountConsole(shell, name) {
   const statusDot = shell.querySelector('[data-status-dot]');
   let rfb = null;
   let connecting = false;
+  let retryTimer = null;
+  let autoRetries = 0;
 
   function showOverlay(title, text = '', btn = null, busy = false) {
     overlay.hidden = false;
@@ -52,11 +54,14 @@ export function mountConsole(shell, name) {
     shell.querySelectorAll('[data-needs-conn]').forEach(b => { b.disabled = !on; });
   }
 
-  async function connect() {
+  async function connect(auto = false) {
     if (connecting || rfb) return;
+    clearTimeout(retryTimer);
+    if (!auto) autoRetries = 0;
     connecting = true;
     showOverlay('콘솔에 연결하는 중…', '', null, true);
     setStatus('연결 중', false);
+    let opened = false;
     try {
       const RFB = await loadRFB();
       const t = await App.api('vnc', { name }, 'POST');
@@ -72,6 +77,8 @@ export function mountConsole(shell, name) {
       rfb.background = '#000';
 
       rfb.addEventListener('connect', () => {
+        opened = true;
+        autoRetries = 0;
         overlay.hidden = true;
         setStatus('연결됨', true);
         rfb.focus();
@@ -85,6 +92,10 @@ export function mountConsole(shell, name) {
         setStatus('연결 안 됨', false);
         if (e.detail.clean) {
           showOverlay('콘솔 연결이 종료되었습니다.', '', '다시 연결');
+        } else if (auto && !opened && autoRetries < 3) {
+          autoRetries++;
+          showOverlay('콘솔 준비 대기 중…', `자동으로 다시 연결합니다 (${autoRetries}/3)`, '지금 연결', true);
+          retryTimer = setTimeout(() => connect(true), 2000);
         } else {
           showOverlay('콘솔에 연결하지 못했습니다.',
             '서버가 켜져 있는지 확인하세요. 계속 실패하면 관리자에게 WebSocket 프록시(/pve-ws) 설정을 확인해 달라고 요청하세요.',
@@ -94,17 +105,24 @@ export function mountConsole(shell, name) {
     } catch (ex) {
       rfb = null;
       setStatus('연결 안 됨', false);
-      showOverlay('콘솔을 열 수 없습니다.', ex.message, '다시 시도');
+      if (auto && autoRetries < 3) {
+        autoRetries++;
+        showOverlay('콘솔 준비 대기 중…', `자동으로 다시 연결합니다 (${autoRetries}/3)`, '지금 연결', true);
+        retryTimer = setTimeout(() => connect(true), 2000);
+      } else {
+        showOverlay('콘솔을 열 수 없습니다.', ex.message, '다시 시도');
+      }
     } finally {
       connecting = false;
     }
   }
 
   function disconnect() {
+    clearTimeout(retryTimer);
     if (rfb) rfb.disconnect();
   }
 
-  oBtn.addEventListener('click', connect);
+  oBtn.addEventListener('click', () => connect(false));
   shell.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;

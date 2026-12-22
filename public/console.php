@@ -15,7 +15,7 @@ page_head($vm['name'] . ' 콘솔 — WSU Server', ['bare' => true, 'body_class' 
   <?php console_shell($vm['name'], true); ?>
 </div>
 <script type="module">
-import { mountConsole } from '<?= h(url('assets/console.js')) ?>?v=1';
+import { mountConsole } from '<?= h(url('assets/console.js')) ?>?v=2';
 const shell = document.querySelector('[data-console]');
 const bar = shell.querySelector('.console-bar .title');
 const back = document.createElement('a');
