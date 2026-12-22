@@ -172,6 +172,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $prefix = trim((string)($_POST['name_prefix'] ?? ''));
                 $min = int_in('vmid_min', 0, 999999999, 0);
                 $max = int_in('vmid_max', 0, 999999999, 0);
+                $ipStart = trim((string)($_POST['ip_start'] ?? ''));
+                $ipEnd = trim((string)($_POST['ip_end'] ?? ''));
+                $ipPrefix = int_in('ip_prefix', 1, 30, 24);
+                $ipGateway = trim((string)($_POST['ip_gateway'] ?? ''));
                 foreach (['스토리지' => $storage, '리소스 풀' => $pool] as $label => $v) {
                     if ($v !== '' && !preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/', $v)) {
                         throw new UserError("{$label} 이름 형식이 올바르지 않습니다.");
@@ -187,6 +191,30 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 if ($min !== 0 && ($min < 100 || $min > $max)) {
                     throw new UserError('VMID 범위가 올바르지 않습니다. 100 이상이고 시작 ≤ 끝이어야 합니다.');
                 }
+                if ($ipStart !== '') {
+                    if (filter_var($ipStart, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+                        throw new UserError('시작 IP 주소 형식이 올바르지 않습니다. 예: 10.10.10.11');
+                    }
+                    $startLong = ip2long($ipStart);
+                    $mask = (~0 << (32 - $ipPrefix)) & 0xFFFFFFFF;
+                    $network = $startLong & $mask;
+                    $maxHost = ($network | (~$mask & 0xFFFFFFFF)) - 1;
+                    if ($startLong <= $network || $startLong > $maxHost) {
+                        throw new UserError('시작 IP 주소는 서브넷의 유효한 호스트 주소여야 합니다.');
+                    }
+                    if ($ipEnd !== '') {
+                        if (filter_var($ipEnd, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+                            throw new UserError('끝 IP 주소 형식이 올바르지 않습니다. 예: 10.10.10.254');
+                        }
+                        $endLong = ip2long($ipEnd);
+                        if ($endLong < $startLong || $endLong > $maxHost) {
+                            throw new UserError('끝 IP 주소는 시작 IP 이상이고 같은 /' . $ipPrefix . ' 서브넷 안이어야 합니다.');
+                        }
+                    }
+                    if ($ipGateway !== '' && filter_var($ipGateway, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+                        throw new UserError('게이트웨이 IP 주소 형식이 올바르지 않습니다. 예: 10.10.10.1');
+                    }
+                }
                 if ($prefix !== (string)config('vm.name_prefix')) {
                     VmService::pinPveNames();   // 이미 만든 VM은 예전 이름으로 계속 찾도록
                 }
@@ -196,6 +224,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 AppConfig::set('vm.name_prefix', $prefix);
                 AppConfig::set('vm.vmid_min', $min);
                 AppConfig::set('vm.vmid_max', $max);
+                AppConfig::set('vm.ip_start', $ipStart);
+                AppConfig::set('vm.ip_end', $ipEnd);
+                AppConfig::set('vm.ip_prefix', $ipPrefix);
+                AppConfig::set('vm.ip_gateway', $ipGateway);
                 flash('VM 복제 옵션을 저장했습니다.');
                 break;
 
@@ -503,6 +535,28 @@ pveum user token add vmrental@pve web --privsep 0</pre>
           </label>
         </div>
         <p class="hint">접두사는 Proxmox 화면에 보이는 VM 이름 앞에 붙습니다 (이미 만든 VM에는 적용되지 않음). VMID 범위를 0 으로 두면 Proxmox가 다음 번호를 정합니다.</p>
+        <hr class="rule">
+        <div class="grid grid-2">
+          <label class="field">
+            <span class="field-label">고정 IP 시작 <span class="muted">(Cloud-Init ipconfig0)</span></span>
+            <input class="input mono" name="ip_start" value="<?= h(config('vm.ip_start')) ?>" placeholder="예: 10.10.10.11 (비우면 템플릿 기본값)" spellcheck="false">
+          </label>
+          <label class="field">
+            <span class="field-label">고정 IP 끝</span>
+            <input class="input mono" name="ip_end" value="<?= h(config('vm.ip_end')) ?>" placeholder="비우면 서브넷 끝까지 (예: 10.10.10.254)" spellcheck="false">
+          </label>
+        </div>
+        <div class="grid grid-2">
+          <label class="field">
+            <span class="field-label">서브넷 프리픽스 (CIDR)</span>
+            <input class="input" type="number" name="ip_prefix" min="1" max="30" value="<?= (int)config('vm.ip_prefix') ?>">
+          </label>
+          <label class="field">
+            <span class="field-label">게이트웨이</span>
+            <input class="input mono" name="ip_gateway" value="<?= h(config('vm.ip_gateway')) ?>" placeholder="예: 10.10.10.1" spellcheck="false">
+          </label>
+        </div>
+        <p class="hint">시작 IP를 지정하면 복제 직후 Cloud-Init <code>ipconfig0</code> 로 미사용 IP를 자동 할당합니다. 템플릿 VM에 Cloud-Init 드라이브가 연결되어 있어야 게스트에 적용됩니다.</p>
         <div class="row" style="justify-content:flex-end">
           <button class="btn btn-primary btn-sm" type="submit">저장</button>
         </div>

@@ -39,7 +39,7 @@ page_head($vm['name'] . ' — WSU Server');
         <span class="badge badge-outline" id="lease-badge">—</span>
       </div>
       <h1 class="h1" style="margin-top:16px;word-break:break-all"><?= h($vm['name']) ?>.</h1>
-      <p class="muted body-sm">VMID <?= (int)$vm['vmid'] ?> · 노드 <?= h($vm['node']) ?> · <?= h(fmt_time((int)$vm['created_at'])) ?> 생성</p>
+      <p class="muted body-sm">VMID <?= (int)$vm['vmid'] ?> · 노드 <?= h($vm['node']) ?><?= !empty($vm['ip']) ? ' · IP <span class="mono">' . h($vm['ip']) . '</span>' : '' ?> · <?= h(fmt_time((int)$vm['created_at'])) ?> 생성</p>
     </div>
     <div class="row" id="power" style="gap:8px" hidden>
       <button class="btn btn-primary btn-sm" data-power="start" hidden>시작</button>
@@ -223,7 +223,10 @@ function render() {
       const add = (k, v) => { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; dl.append(dt, dd); };
       const v4 = info.ips.filter(i => i.type === 'ipv4');
       const ips = v4.length ? v4 : info.ips;
-      add('IP 주소', ips.length ? ips.map(i => `${i.address} (${i.iface})`).join('\n') : (running ? '확인 불가' : '—'));
+      const ipText = ips.length
+        ? ips.map(i => `${i.address} (${i.iface})`).join('\n')
+        : (vm.ip ? `${vm.ip} (고정 할당)` : (running ? '확인 불가' : '—'));
+      add('IP 주소', ipText);
       for (const [k, v] of Object.entries(info.net)) {
         const parts = Object.fromEntries(v.split(',').map(p => p.split('=')));
         const model = Object.keys(parts).find(x => ['virtio', 'e1000', 'e1000e', 'rtl8139', 'vmxnet3'].includes(x));
@@ -231,7 +234,7 @@ function render() {
         if (model) add(`${k} MAC`, `${parts[model]} (${model})`);
       }
       add('수신 / 송신', `${App.bytes(info.netin)} / ${App.bytes(info.netout)}`);
-      $('d-agent-hint').hidden = info.agent && (ips.length > 0 || !running);
+      $('d-agent-hint').hidden = (info.agent && (ips.length > 0 || !running)) || Boolean(vm.ip);
       renderPower(info.status);
 
       if (running && !autoConnected) { autoConnected = true; consoleCtl.connect(); }

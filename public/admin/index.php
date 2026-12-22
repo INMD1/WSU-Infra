@@ -235,7 +235,7 @@ admin_header('', '전체 서버', $flashes, (string)ob_get_clean());
                   <a class="cell-name" href="<?= h(vm_url($r['name'])) ?>" target="_blank" rel="noopener"><?= h($r['name']) ?></a>
                   <div class="caption muted"><span class="mono"><?= h($r['creator_ip']) ?></span> · <?= h(date('m-d H:i', (int)$r['created_at'])) ?> 생성</div>
                 </td>
-                <td class="num"><?= (int)$r['vmid'] ?> · <?= h($r['node']) ?><div class="caption muted">템플릿 <?= (int)$r['template_id'] ?></div></td>
+                <td class="num"><?= (int)$r['vmid'] ?> · <?= h($r['node']) ?><div class="caption muted"><?= !empty($r['ip']) ? '<span class="mono">' . h($r['ip']) . '</span> · ' : '' ?>템플릿 <?= (int)$r['template_id'] ?></div></td>
                 <td>
                   <?php if ($r['state'] === 'ready'): ?>
                     <span class="badge <?= $running ? 'badge-ink' : '' ?>"><span class="dot <?= $running ? 'dot-on' : 'dot-off' ?>"></span><?= $l ? ($running ? '실행 중' : (($l['status'] ?? '') === 'stopped' ? '정지됨' : h((string)($l['status'] ?? '알 수 없음')))) : 'Proxmox에 없음' ?></span>
@@ -318,6 +318,9 @@ admin_header('', '전체 서버', $flashes, (string)ob_get_clean());
         <dt>API 토큰</dt><dd class="mono"><?= h(config('proxmox.token_id')) ?></dd>
         <dt>연결 상태</dt><dd><?= !$configured ? '설정 필요' : ($pveError ? '연결 실패' : '정상 · VM ' . count($live) . '대, 템플릿 ' . count($templates) . '개') ?></dd>
         <dt>복제 방식</dt><dd><?= config('vm.full_clone') ? 'Full clone' : 'Linked clone' ?><?= config('vm.storage') ? ' → ' . h(config('vm.storage')) : '' ?></dd>
+        <?php if (config('vm.ip_start')): ?>
+          <dt>IP 대역</dt><dd class="mono"><?= h(config('vm.ip_start')) ?> ~ <?= h(config('vm.ip_end') ?: '서브넷 끝') ?> /<?= (int)config('vm.ip_prefix') ?><?= config('vm.ip_gateway') ? ' (gw ' . h(config('vm.ip_gateway')) . ')' : '' ?></dd>
+        <?php endif; ?>
         <dt>노드 분산</dt><dd><?= $settings['placement'] === 'auto' ? '자동 (메모리 여유 순) · ' . (Settings::strList('placement_nodes') ? h(implode(', ', Settings::strList('placement_nodes'))) : '모든 노드') : '템플릿 노드에만' ?></dd>
         <?php foreach ($nodes as $n): ?>
           <?php $nMem = (int)($n['maxmem'] ?? 0) > 0 ? (int)($n['mem'] ?? 0) / (int)$n['maxmem'] * 100 : 0; ?>

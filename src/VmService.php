@@ -94,21 +94,26 @@ final class VmService
             $place = (new Placement($this->pve))->choose($templateId, $cluster);
             $node = $place['node'];
             $vmid = $this->allocateVmid($cluster);
+            $vmIp = $this->allocateIp();
 
             $now = time();
             $lease = max(1, Settings::int('lease_hours')) * 3600;
             $pveName = config('vm.name_prefix') . $name;
             Db::exec(
-                "INSERT INTO vms(name, pve_name, vmid, node, template_id, state, creator_ip, created_at, expires_at, updated_at)
-                 VALUES(?, ?, ?, ?, ?, 'creating', ?, ?, ?, ?)",
-                [$name, $pveName, $vmid, $node, $place['source_id'], $ip, $now, $now + $lease, $now]
+                "INSERT INTO vms(name, pve_name, vmid, node, ip, template_id, state, creator_ip, created_at, expires_at, updated_at)
+                 VALUES(?, ?, ?, ?, ?, ?, 'creating', ?, ?, ?, ?)",
+                [$name, $pveName, $vmid, $node, $vmIp, $place['source_id'], $ip, $now, $now + $lease, $now]
             );
             $id = (int)Db::pdo()->lastInsertId();
 
+            $desc = "Temporary VM \"{$name}\" (web rental)\nCreated: " . date('Y-m-d H:i', $now);
+            if ($vmIp !== null) {
+                $desc .= "\nIP: {$vmIp}/" . (int)config('vm.ip_prefix');
+            }
             $opts = [
                 'name'        => $pveName,
                 'full'        => (bool)config('vm.full_clone'),
-                'description' => "Temporary VM \"{$name}\" (web rental)\nCreated: " . date('Y-m-d H:i', $now),
+                'description' => $desc,
             ];
             if (config('vm.full_clone') && config('vm.storage')) {
                 $opts['storage'] = config('vm.storage');
@@ -155,6 +160,64 @@ final class VmService
         throw new UserError('할당 가능한 VMID가 없습니다. 관리자에게 문의해 주세요.');
     }
 
+    /** 설정된 대역(vm.ip_start ~ vm.ip_end)에서 미사용 IPv4 주소 할당. 비어 있으면 null (템플릿 기본 설정 사용) */
+    private function allocateIp(): ?string
+    {
+        $startStr = trim((string)config('vm.ip_start'));
+        if ($startStr === '') {
+            return null;
+        }
+        $prefix = (int)config('vm.ip_prefix');
+        if ($prefix < 1 || $prefix > 30) {
+            throw new UserError('IP 서브넷 프리픽스 설정이 올바르지 않습니다. 관리자에게 문의해 주세요.');
+        }
+        $start = ip2long($startStr);
+        if ($start === false) {
+            throw new UserError('시작 IP 주소 설정이 올바르지 않습니다. 관리자에게 문의해 주세요.');
+        }
+        $mask = (~0 << (32 - $prefix)) & 0xFFFFFFFF;
+        $network = $start & $mask;
+        $broadcast = $network | (~$mask & 0xFFFFFFFF);
+        $maxHost = $broadcast - 1;
+
+        $endStr = trim((string)config('vm.ip_end'));
+        $end = $endStr !== '' ? ip2long($endStr) : $maxHost;
+        if ($end === false || $start <= $network || $end < $start || $end > $maxHost) {
+            throw new UserError('IP 대역 설정이 올바르지 않습니다. 관리자에게 문의해 주세요.');
+        }
+
+        $gwStr = trim((string)config('vm.ip_gateway'));
+        $gw = $gwStr !== '' ? ip2long($gwStr) : false;
+
+        $taken = array_flip(array_column(
+            Db::all("SELECT ip FROM vms WHERE state NOT IN ('deleted', 'error') AND ip IS NOT NULL AND ip <> ''"),
+            'ip'
+        ));
+
+        for ($cur = $start; $cur <= $end; $cur++) {
+            if ($gw !== false && $cur === $gw) {
+                continue;
+            }
+            $candidate = long2ip($cur);
+            if (!isset($taken[$candidate])) {
+                return $candidate;
+            }
+        }
+        throw new UserError('할당 가능한 IP 주소가 없습니다. 관리자에게 문의해 주세요.');
+    }
+
+    /** 복제 완료 직후(부팅 전) Cloud-Init ipconfig0 적용 */
+    private function applyCloudInitIp(string $node, int $vmid, string $ip): void
+    {
+        $prefix = max(1, min(30, (int)config('vm.ip_prefix')));
+        $ipconfig = "ip={$ip}/{$prefix}";
+        $gw = trim((string)config('vm.ip_gateway'));
+        if ($gw !== '') {
+            $ipconfig .= ",gw={$gw}";
+        }
+        $this->pve->setVmConfig($node, $vmid, ['ipconfig0' => $ipconfig]);
+    }
+
     // ─── 상태 전이 ─────────────────────────────────────────────
 
     /** 진행 가능한 만큼 상태를 전진시키고 최신 레코드를 돌려줌 */
@@ -186,6 +249,9 @@ final class VmService
                     if ($r !== true) {
                         $this->update($vm, ['state' => 'error', 'task_upid' => null, 'last_error' => "복제 실패: {$r}"]);
                         return false;
+                    }
+                    if (!empty($vm['ip'])) {
+                        $this->applyCloudInitIp($node, $vmid, (string)$vm['ip']);
                     }
                     $upid = $this->pve->vmAction($node, $vmid, 'start');
                     $this->update($vm, ['state' => 'starting', 'task_upid' => $upid, 'last_error' => null]);

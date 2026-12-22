@@ -185,6 +185,7 @@ function vm_public(array $vm): array
         'name'       => $vm['name'],
         'vmid'       => (int)$vm['vmid'],
         'node'       => $vm['node'],
+        'ip'         => ($vm['ip'] ?? '') !== '' ? (string)$vm['ip'] : null,
         'state'      => $vm['state'],
         'error'      => $vm['last_error'],
         'created_at' => (int)$vm['created_at'],

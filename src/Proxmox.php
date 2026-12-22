@@ -40,6 +40,11 @@ final class Proxmox
         return $this->request('POST', $path, $params);
     }
 
+    public function put(string $path, array $params = []): mixed
+    {
+        return $this->request('PUT', $path, $params);
+    }
+
     public function delete(string $path, array $query = []): mixed
     {
         return $this->request('DELETE', $path, $query);
@@ -191,6 +196,12 @@ final class Proxmox
     public function vmConfig(string $node, int $vmid): array
     {
         return (array)$this->get(self::vmPath($node, $vmid) . '/config');
+    }
+
+    /** VM 설정을 동기(PUT)로 수정 (Cloud-Init ipconfig0 등) */
+    public function setVmConfig(string $node, int $vmid, array $params): void
+    {
+        $this->put(self::vmPath($node, $vmid) . '/config', $params);
     }
 
     /** start | stop | shutdown | reboot | reset */

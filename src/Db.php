@@ -74,6 +74,11 @@ final class Db
             // Proxmox 에 실제로 붙인 VM 이름 (접두사 포함). 관리자가 나중에 접두사를 바꿔도 기존 VM 을 찾을 수 있게
             $pdo->exec('ALTER TABLE vms ADD COLUMN pve_name TEXT');
         }
+        if (!in_array('ip', $cols, true)) {
+            // Cloud-Init 으로 할당한 고정 IP
+            $pdo->exec('ALTER TABLE vms ADD COLUMN ip TEXT');
+        }
+        $pdo->exec("CREATE UNIQUE INDEX IF NOT EXISTS vms_ip_active ON vms(ip) WHERE state NOT IN ('deleted', 'error') AND ip IS NOT NULL AND ip <> ''");
     }
 
     public static function one(string $sql, array $args = []): ?array
