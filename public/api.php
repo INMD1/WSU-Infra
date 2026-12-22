@@ -56,7 +56,8 @@ try {
             $cpuCores = post_opt_int('cpu_cores', 'vCPU');
             $memGb = post_opt_int('mem_gb', '메모리');
             $diskGb = post_opt_int('disk_gb', '디스크 용량');
-            $vm = vms()->create((string)($_POST['name'] ?? ''), client_ip(), $diskGb, $cpuCores, $memGb);
+            $permCode = (string)($_POST['permanent_code'] ?? '');
+            $vm = vms()->create((string)($_POST['name'] ?? ''), client_ip(), $diskGb, $cpuCores, $memGb, $permCode);
             json_out(['vm' => vm_public(vms()->advance($vm))]);
 
         case 'status':

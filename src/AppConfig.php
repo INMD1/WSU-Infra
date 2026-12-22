@@ -32,6 +32,7 @@ final class AppConfig
         'vm.cpu_max'           => ['int', 16],
         'vm.mem_max_gb'        => ['int', 64],
         'vm.disk_max_gb'       => ['int', 500],
+        'vm.permanent_code_hash' => ['string', ''],
         'admin.password_hash'  => ['string', ''],
         'vnc_ws_path'          => ['string', '/pve-ws'],
         'novnc_module'         => ['string', NOVNC_DEFAULT],

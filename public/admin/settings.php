@@ -163,6 +163,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 Settings::set('max_active_vms', int_in('max_active_vms', 0, 10000, 0));
                 Settings::set('per_ip_daily', int_in('per_ip_daily', 0, 1000, 0));
                 Settings::set('creation_enabled', isset($_POST['creation_enabled']) ? 1 : 0);
+                $permCode = (string)($_POST['permanent_code'] ?? '');
+                if (isset($_POST['clear_permanent_code'])) {
+                    AppConfig::set('vm.permanent_code_hash', '');
+                } elseif ($permCode !== '') {
+                    if (strlen($permCode) > 72) {
+                        throw new UserError('영구 서버 암호는 72바이트 이하로 정해 주세요.');
+                    }
+                    AppConfig::set('vm.permanent_code_hash', password_hash($permCode, PASSWORD_DEFAULT));
+                }
                 flash('운영 정책을 저장했습니다. 새로 만들어지는 서버부터 적용됩니다.');
                 break;
 
@@ -498,6 +507,19 @@ pveum user token add vmrental@pve web --privsep 0</pre>
           </label>
         </div>
         <p class="hint">0 은 제한 없음입니다. 영구 서버는 최대 VM 수에 포함되지 않습니다.</p>
+        <?php $hasPermCode = (string)config('vm.permanent_code_hash') !== ''; ?>
+        <div class="field">
+          <span class="field-label">영구 서버 생성 암호 <span class="muted">(선택)</span></span>
+          <input class="input" type="password" name="permanent_code" autocomplete="new-password" maxlength="72"
+                 placeholder="<?= $hasPermCode ? '설정됨 — 바꿀 때만 입력' : '비우면 사용 안 함' ?>">
+          <?php if ($hasPermCode): ?>
+            <label class="switch" style="margin-top:10px">
+              <input type="checkbox" name="clear_permanent_code" value="1">
+              <span class="track"></span>영구 서버 암호 해제
+            </label>
+          <?php endif; ?>
+          <span class="hint" style="display:block;margin-top:6px">암호를 설정하면 사용자 생성 화면에 암호 입력란이 생깁니다. 올바른 암호를 입력해 만든 서버는 자동 삭제되지 않는 영구 서버가 되며, 관리자만 삭제할 수 있습니다.</span>
+        </div>
         <div class="row-between">
           <label class="switch">
             <input type="checkbox" name="creation_enabled" <?= (int)$settings['creation_enabled'] ? 'checked' : '' ?>>

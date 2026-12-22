@@ -11,6 +11,7 @@ $cpuMax = (int)config('vm.cpu_max');
 $memMaxGb = (int)config('vm.mem_max_gb');
 $diskMaxGb = (int)config('vm.disk_max_gb');
 $hasSpec = $cpuMax > 0 || $memMaxGb > 0 || $diskMaxGb > 0;
+$hasPermCode = (string)config('vm.permanent_code_hash') !== '';
 $prefill = VmService::normalizeName((string)($_GET['name'] ?? ''));
 
 page_head('서버 만들기 — WSU Server', ['cta' => null, 'nav' => [
@@ -57,6 +58,10 @@ page_head('서버 만들기 — WSU Server', ['cta' => null, 'nav' => [
           <?php endif; ?>
         </div>
       <?php endif; ?>
+      <?php if ($hasPermCode): ?>
+        <input class="input input-sm" id="permanent_code" name="permanent_code" type="password" autocomplete="off"
+               placeholder="영구 서버 암호 (선택 · 입력 시 자동 삭제 제외)" aria-label="영구 서버 암호">
+      <?php endif; ?>
       <p class="hint" id="hint-create">영문 소문자·숫자·하이픈, 3~32자. 이름이나 링크를 아는 사람은 누구나 접속할 수 있습니다.</p>
       <p class="hint" id="hint-open" hidden>서버를 만들 때 정한 이름을 입력하세요. 이름을 잊었다면 <a href="<?= h(url('servers.php')) ?>">활성 서버 목록</a>에서 찾을 수 있습니다.</p>
       <div class="form-error" id="form-error" hidden></div>
@@ -76,6 +81,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const cpuInput = document.getElementById('cpu_cores');
   const memInput = document.getElementById('mem_gb');
   const diskInput = document.getElementById('disk_gb');
+  const permInput = document.getElementById('permanent_code');
   const submit = document.getElementById('submit');
   const err = document.getElementById('form-error');
   const tabs = document.querySelectorAll('[data-mode]');
@@ -91,6 +97,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('hint-open').hidden = m !== 'open';
     document.getElementById('random').hidden = m !== 'create';
     if (specFields) specFields.hidden = m !== 'create';
+    if (permInput) permInput.hidden = m !== 'create';
     const note = document.getElementById('disabled-note');
     if (note) note.hidden = m !== 'create';
     submit.textContent = m === 'create' ? '서버 만들기' : '서버 열기';
@@ -136,6 +143,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         params[key] = String(v);
       }
+    }
+
+    if (permInput && permInput.value !== '') {
+      params.permanent_code = permInput.value;
     }
 
     submit.disabled = true;

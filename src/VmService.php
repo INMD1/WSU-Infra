@@ -50,11 +50,23 @@ final class VmService
 
     // ─── 생성 ──────────────────────────────────────────────────
 
-    public function create(string $rawName, string $ip, ?int $diskGb = null, ?int $cpuCores = null, ?int $memGb = null): array
+    public function create(string $rawName, string $ip, ?int $diskGb = null, ?int $cpuCores = null, ?int $memGb = null, string $permanentCode = ''): array
     {
         $name = self::normalizeName($rawName);
         if (!preg_match(self::NAME_PATTERN, $name)) {
             throw new UserError('서버 이름은 영문 소문자·숫자·하이픈(-)으로 3~32자여야 하며, 하이픈으로 시작하거나 끝날 수 없습니다.');
+        }
+        $permanent = false;
+        if ($permanentCode !== '') {
+            $hash = (string)config('vm.permanent_code_hash');
+            if ($hash === '') {
+                throw new UserError('영구 서버 생성 암호가 설정되어 있지 않습니다.');
+            }
+            if (!password_verify($permanentCode, $hash)) {
+                usleep(300_000);
+                throw new UserError('영구 서버 암호가 올바르지 않습니다.');
+            }
+            $permanent = true;
         }
         self::validateSpecLimits($cpuCores, $memGb, $diskGb);
         if (!Settings::int('creation_enabled')) {
@@ -70,18 +82,20 @@ final class VmService
             if (self::findByName($name)) {
                 throw new UserError('이미 사용 중인 서버 이름입니다. 다른 이름을 입력하거나, 해당 서버로 들어가려면 "내 서버 열기"를 이용하세요.');
             }
-            $max = Settings::int('max_active_vms');
-            if ($max > 0) {
-                $active = (int)Db::scalar("SELECT COUNT(*) FROM vms WHERE state <> 'deleted' AND expires_at IS NOT NULL");
-                if ($active >= $max) {
-                    throw new UserError('지금은 대여 가능한 서버가 모두 사용 중입니다. 잠시 후 다시 시도해 주세요.');
+            if (!$permanent) {
+                $max = Settings::int('max_active_vms');
+                if ($max > 0) {
+                    $active = (int)Db::scalar("SELECT COUNT(*) FROM vms WHERE state <> 'deleted' AND expires_at IS NOT NULL");
+                    if ($active >= $max) {
+                        throw new UserError('지금은 대여 가능한 서버가 모두 사용 중입니다. 잠시 후 다시 시도해 주세요.');
+                    }
                 }
-            }
-            $perIp = Settings::int('per_ip_daily');
-            if ($perIp > 0) {
-                $count = (int)Db::scalar('SELECT COUNT(*) FROM vms WHERE creator_ip = ? AND created_at > ?', [$ip, time() - 86400]);
-                if ($count >= $perIp) {
-                    throw new UserError("하루에 만들 수 있는 서버 수({$perIp}대)를 초과했습니다.");
+                $perIp = Settings::int('per_ip_daily');
+                if ($perIp > 0) {
+                    $count = (int)Db::scalar('SELECT COUNT(*) FROM vms WHERE creator_ip = ? AND created_at > ?', [$ip, time() - 86400]);
+                    if ($count >= $perIp) {
+                        throw new UserError("하루에 만들 수 있는 서버 수({$perIp}대)를 초과했습니다.");
+                    }
                 }
             }
 
@@ -121,15 +135,16 @@ final class VmService
 
             $now = time();
             $lease = max(1, Settings::int('lease_hours')) * 3600;
+            $expiresAt = $permanent ? null : $now + $lease;
             $pveName = config('vm.name_prefix') . $name;
             Db::exec(
                 "INSERT INTO vms(name, pve_name, vmid, node, ip, cpu_cores, mem_gb, disk_gb, ci_user, ci_password, template_id, state, creator_ip, created_at, expires_at, updated_at)
                  VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'creating', ?, ?, ?, ?)",
-                [$name, $pveName, $vmid, $node, $vmIp, $cpuCores, $memGb, $diskGb, $ciUser, $ciPassword, $place['source_id'], $ip, $now, $now + $lease, $now]
+                [$name, $pveName, $vmid, $node, $vmIp, $cpuCores, $memGb, $diskGb, $ciUser, $ciPassword, $place['source_id'], $ip, $now, $expiresAt, $now]
             );
             $id = (int)Db::pdo()->lastInsertId();
 
-            $desc = "Temporary VM \"{$name}\" (web rental)\nCreated: " . date('Y-m-d H:i', $now);
+            $desc = ($permanent ? 'Permanent' : 'Temporary') . " VM \"{$name}\" (web rental)\nCreated: " . date('Y-m-d H:i', $now);
             if ($vmIp !== null) {
                 $desc .= "\nIP: {$vmIp}/" . (int)config('vm.ip_prefix');
             }
