@@ -60,26 +60,22 @@ page_head($vm['name'] . ' — WSU Server');
   <p class="hint" style="margin-top:8px;padding-left:16px">이 링크나 서버 이름을 아는 사람은 누구나 이 서버에 접속할 수 있습니다.</p>
 
   <?php if (!empty($vm['ci_password'])): ?>
+    <?php $initUser = !empty($vm['ci_user']) ? (string)$vm['ci_user'] : ((string)config('vm.ci_user') ?: 'ubuntu'); ?>
     <div class="card-soft card-tight" id="cred-card" style="margin-top:16px">
       <div class="row-between" style="gap:12px">
-        <div class="row" style="gap:16px">
+        <div class="row" style="gap:20px">
           <div>
             <div class="caption muted">초기 계정</div>
-            <div class="mono" id="cred-user" style="margin-top:2px"><?= h(!empty($vm['ci_user']) ? $vm['ci_user'] : '템플릿 기본 계정') ?></div>
+            <div class="row" style="gap:8px;margin-top:2px">
+              <code class="mono" id="cred-user"><?= h($initUser) ?></code>
+              <button type="button" class="btn btn-on-soft btn-xs" id="cred-user-copy" data-copy="<?= h($initUser) ?>" data-copy-msg="계정명을 복사했습니다.">복사</button>
+            </div>
           </div>
           <div>
             <div class="caption muted">초기 비밀번호</div>
             <div class="row" style="gap:8px;margin-top:2px">
               <code class="mono" id="cred-pass"><?= h($vm['ci_password']) ?></code>
               <button type="button" class="btn btn-on-soft btn-xs" data-copy="<?= h($vm['ci_password']) ?>" data-copy-msg="비밀번호를 복사했습니다.">복사</button>
-            </div>
-          </div>
-          <div id="cred-ssh-wrap"<?= empty($vm['ip']) ? ' hidden' : '' ?>>
-            <div class="caption muted">SSH 접속</div>
-            <div class="row" style="gap:8px;margin-top:2px">
-              <?php $initSsh = 'ssh ' . (!empty($vm['ci_user']) ? $vm['ci_user'] . '@' : '') . ($vm['ip'] ?? ''); ?>
-              <code class="mono" id="cred-ssh"><?= h($initSsh) ?></code>
-              <button type="button" class="btn btn-on-soft btn-xs" id="cred-ssh-copy" data-copy="<?= h($initSsh) ?>" data-copy-msg="SSH 명령을 복사했습니다.">복사</button>
             </div>
           </div>
         </div>
@@ -209,17 +205,12 @@ function renderPower(status) {
 
 function renderCred() {
   if (!vm) return;
+  const user = vm.ci_user || (info && info.ciuser) || '';
   const userEl = $('cred-user');
-  if (userEl && vm.ci_user) userEl.textContent = vm.ci_user;
-  const sshWrap = $('cred-ssh-wrap');
-  if (!sshWrap) return;
-  const ips = info && info.ips ? info.ips.filter(i => i.type === 'ipv4') : [];
-  const ip = (ips[0] && ips[0].address) || vm.ip || '';
-  if (ip) {
-    const cmd = 'ssh ' + (vm.ci_user ? `${vm.ci_user}@` : '') + ip;
-    $('cred-ssh').textContent = cmd;
-    $('cred-ssh-copy').dataset.copy = cmd;
-    sshWrap.hidden = false;
+  if (userEl && user) {
+    userEl.textContent = user;
+    const copyBtn = $('cred-user-copy');
+    if (copyBtn) copyBtn.dataset.copy = user;
   }
 }
 

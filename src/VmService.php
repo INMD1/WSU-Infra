@@ -114,6 +114,16 @@ final class VmService
             $vmid = $this->allocateVmid($cluster);
             $vmIp = $this->allocateIp();
             $ciUser = trim((string)config('vm.ci_user'));
+            if ($ciUser === '') {
+                try {
+                    $tplConf = $this->pve->vmConfig($place['source_node'], $place['source_id']);
+                    $ciUser = trim((string)($tplConf['ciuser'] ?? ''));
+                } catch (ProxmoxException) {
+                }
+            }
+            if ($ciUser === '') {
+                $ciUser = 'ubuntu';
+            }
             $ciPassword = self::generatePassword();
 
             $now = time();
@@ -122,7 +132,7 @@ final class VmService
             Db::exec(
                 "INSERT INTO vms(name, pve_name, vmid, node, ip, disk_gb, ci_user, ci_password, template_id, state, creator_ip, created_at, expires_at, updated_at)
                  VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 'creating', ?, ?, ?, ?)",
-                [$name, $pveName, $vmid, $node, $vmIp, $diskGb, $ciUser !== '' ? $ciUser : null, $ciPassword, $place['source_id'], $ip, $now, $now + $lease, $now]
+                [$name, $pveName, $vmid, $node, $vmIp, $diskGb, $ciUser, $ciPassword, $place['source_id'], $ip, $now, $now + $lease, $now]
             );
             $id = (int)Db::pdo()->lastInsertId();
 
@@ -680,6 +690,7 @@ final class VmService
             'cores'    => (int)($conf['cores'] ?? 1),
             'sockets'  => (int)($conf['sockets'] ?? 1),
             'net'      => $net,
+            'ciuser'   => (string)($conf['ciuser'] ?? ''),
             'agent'    => !empty($conf['agent']) && !str_starts_with((string)$conf['agent'], '0'),
             'ips'      => $running && !empty($conf['agent']) ? $this->pve->guestIps($node, $vmid) : [],
         ];
